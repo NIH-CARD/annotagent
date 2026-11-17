@@ -1,0 +1,8 @@
+PMC ID	Type	Exact	Prefix	Postfix	Section	Provider	Annotation ID	Tag Name	Tag URI	subType	frequency	fileName
+PMC1000001	Gene_Proteins	GP2	data from the	consortium were	Methods (http://purl.org/dc/terms/methods)	Europe PMC	a1	GP2-delta	https://www.uniprot.org/uniprotkb/Q66810/entry			
+PMC1000001	Gene_Proteins	LRRK2	carriers of	G2019S variants	Results (http://purl.org/dc/terms/results)	Europe PMC	a2	LRRK2	https://www.uniprot.org/uniprotkb/Q5S007/entry			
+PMC1000001	Diseases	Parkinson's disease	risk of	in carriers	Abstract (http://purl.org/dc/terms/abstract)	Europe PMC	a3	Parkinson disease	http://linkedlifedata.com/resource/umls-concept/C0030567			
+PMC1000001	biological_process	aging	healthy	and	Introduction (http://purl.org/dc/terms/introduction)	Europe PMC	a4	aging	http://identifiers.org/GO:0007568			
+PMC1000001	Accession Numbers	RRID:AB_10673030	"antibody	""quoted"" tab"	NeuroMab	Article (http://semanticscience.org/resource/SIO_001029)	Scicrunch	a5	RRID	https://scicrunch.org/resolver/RRID:AB_10673030			
+PMC1000002	State	fasting	after	overnight	Methods (http://purl.org/dc/terms/methods)	Europe PMC	a6	fasting	http://purl.obolibrary.org/obo/PATO_0000001			
+bad-id	Gene_Proteins	SNCA				Europe PMC	a7	SNCA	https://www.uniprot.org/uniprotkb/P37840/entry			

@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "annotagent"
+version = "0.1.0"
+description = "Context-aware annotation of biomedical literature: evaluation harness, adapters and rule-based adjudication."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "DataTecnica" }]
+dependencies = [
+    "pandas>=2.0",
+    "pydantic>=2.5",
+    "requests>=2.31",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+# Heavy ML stack for Phase 2 specialists. Never import these from base modules.
+train = [
+    "torch>=2.1",
+    "transformers>=4.40",
+    "peft>=0.10",
+    "datasets>=2.18",
+]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+annotagent = "annotagent.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/annotagent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,27 @@
+# Data, caches, outputs, model artefacts — never commit
+data/
+checkpoints/
+*.ckpt
+*.safetensors
+*.bin
+wandb/
+mlruns/
+
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

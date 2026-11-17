@@ -1,0 +1,105 @@
+{
+ "PubTator3": [
+  {
+   "_id": "38000001|PMC1000001",
+   "id": "38000001",
+   "pmid": 38000001,
+   "pmcid": "PMC1000001",
+   "passages": [
+    {
+     "infons": {
+      "section_type": "TITLE",
+      "type": "front"
+     },
+     "offset": 0,
+     "text": "GP2 and LRRK2 in Parkinson's disease",
+     "annotations": [
+      {
+       "id": "1",
+       "infons": {
+        "identifier": "2813",
+        "type": "Gene",
+        "name": "GP2"
+       },
+       "text": "GP2",
+       "locations": [
+        {
+         "offset": 0,
+         "length": 3
+        }
+       ]
+      },
+      {
+       "id": "2",
+       "infons": {
+        "identifier": "MESH:D010300",
+        "type": "Disease",
+        "name": "Parkinson Disease"
+       },
+       "text": "Parkinson's disease",
+       "locations": [
+        {
+         "offset": 17,
+         "length": 19
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "infons": {
+      "section_type": "ABSTRACT",
+      "type": "abstract"
+     },
+     "offset": 37,
+     "text": "We used data from the Global Parkinson's Genetics Program (GP2). Carriers of LRRK2 G2019S had higher risk.",
+     "annotations": [
+      {
+       "id": "3",
+       "infons": {
+        "identifier": "120892",
+        "type": "Gene",
+        "name": "LRRK2"
+       },
+       "text": "LRRK2",
+       "locations": [
+        {
+         "offset": 114,
+         "length": 5
+        }
+       ]
+      },
+      {
+       "id": "4",
+       "infons": {
+        "identifier": "RS#:34637584;HGVS:p.G2019S;CorrespondingGene:120892",
+        "type": "Variant"
+       },
+       "text": "G2019S",
+       "locations": [
+        {
+         "offset": 120,
+         "length": 6
+        }
+       ]
+      },
+      {
+       "id": "5",
+       "infons": {
+        "identifier": "-",
+        "type": "Gene"
+       },
+       "text": "",
+       "locations": [
+        {
+         "offset": 37,
+         "length": 0
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

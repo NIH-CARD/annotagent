@@ -1,0 +1,137 @@
+"""Output contract shared by every annotation source (annotagent, SciLite, PubTator3).
+
+One row per (paper, span). Character offsets are relative to the start of the
+`section` text they were found in, and are optional because some sources
+(SciLite) only report a mention with its surrounding words.
+"""
+
+import json
+import logging
+from enum import Enum
+
+import pandas as pd
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from annotagent.io import VALIDATION_ERRORS_COL
+
+logger = logging.getLogger(__name__)
+
+
+class EntityType(str, Enum):
+    """Canonical entity types. Source-specific types are mapped onto these."""
+
+    GENE_PROTEIN = "gene_protein"
+    VARIANT = "variant"
+    RESOURCE = "resource"
+    CELL_MODEL = "cell_model"
+    METHOD = "method"
+    DISEASE = "disease"
+    CHEMICAL = "chemical"
+    ORGANISM = "organism"
+    BIOLOGICAL_PROCESS = "biological_process"
+    CELLULAR_COMPONENT = "cellular_component"
+    MOLECULAR_FUNCTION = "molecular_function"
+    ACCESSION = "accession"
+    RELATION = "relation"
+    OTHER = "other"
+
+
+class Annotation(BaseModel):
+    """One annotated span in one paper.
+
+    Attributes:
+        paper_id: PMCID (`PMC123`) or PMID (digits only).
+        section: Section name as reported by the source (e.g. `Abstract`, `Methods`).
+        span_text: The annotated text exactly as it appears.
+        char_start: Start offset within the section text, if known.
+        char_end: End offset (exclusive) within the section text, if known.
+        entity_type: Canonical entity type.
+        normalized_id: Identifier in `ontology`, without prefix (e.g. `Q66810`); empty if none.
+        ontology: Namespace of `normalized_id` (e.g. `UniProt`, `NCBIGene`, `MESH`).
+        confidence: Source confidence in [0, 1], if the source provides one.
+        evidence_sentence: Sentence (or context window) containing the span.
+        source: Producer of the annotation (`annotagent`, `scilite`, `pubtator3`).
+        source_version: Version, release or snapshot of the source.
+        source_entity_type: Extension: the source's own type label before mapping.
+        normalized_label: Extension: the source's display name for `normalized_id`.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, use_enum_values=True)
+
+    paper_id: str = Field(pattern=r"^(PMC\d+|\d+)$")
+    section: str = ""
+    span_text: str = Field(min_length=1)
+    char_start: int | None = Field(default=None, ge=0)
+    char_end: int | None = Field(default=None, ge=0)
+    entity_type: EntityType
+    normalized_id: str = ""
+    ontology: str = ""
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    evidence_sentence: str = ""
+    source: str = Field(min_length=1)
+    source_version: str = ""
+    source_entity_type: str = ""
+    normalized_label: str = ""
+
+    @model_validator(mode="after")
+    def _check_offsets(self) -> "Annotation":
+        if (self.char_start is None) != (self.char_end is None):
+            raise ValueError("char_start and char_end must both be set or both be empty")
+        if self.char_start is not None and self.char_end <= self.char_start:
+            raise ValueError("char_end must be greater than char_start")
+        if self.normalized_id and not self.ontology:
+            raise ValueError("normalized_id requires an ontology")
+        return self
+
+
+CONTRACT_COLUMNS: list[str] = list(Annotation.model_fields)
+_OPTIONAL_NUMERIC = ("char_start", "char_end", "confidence")
+
+
+def json_schema() -> dict:
+    """Return the JSON schema of the contract."""
+    return Annotation.model_json_schema()
+
+
+def json_schema_text() -> str:
+    """Return the JSON schema serialized exactly as committed in `schemas/`."""
+    return json.dumps(json_schema(), indent=2, sort_keys=True) + "\n"
+
+
+def _row_to_kwargs(row: dict) -> dict:
+    """Turn a TSV row (all strings) into model kwargs: '' -> None for numeric fields."""
+    out = {k: row.get(k, "") for k in CONTRACT_COLUMNS if k in row}
+    for key in _OPTIONAL_NUMERIC:
+        if out.get(key, None) == "":
+            out[key] = None
+    return out
+
+
+def validate_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validate rows against the contract.
+
+    Args:
+        df: Candidate rows; columns are contract field names. Extra columns are
+            carried into the rejected table for debugging but not into valid rows.
+
+    Returns:
+        (valid, rejected): valid rows with exactly `CONTRACT_COLUMNS` (as strings);
+        rejected rows with all input columns plus `_validation_errors`.
+    """
+    valid_rows: list[dict] = []
+    rejected_idx: list = []
+    errors: list[str] = []
+    for idx, row in zip(df.index, df.to_dict(orient="records")):
+        try:
+            ann = Annotation(**_row_to_kwargs(row))
+        except ValidationError as exc:
+            rejected_idx.append(idx)
+            errors.append("; ".join(f"{'.'.join(map(str, e['loc'])) or 'row'}: {e['msg']}" for e in exc.errors()))
+            continue
+        valid_rows.append(ann.model_dump())
+    valid = pd.DataFrame(valid_rows, columns=CONTRACT_COLUMNS)
+    valid = valid.astype(object).where(valid.notna(), "").astype(str)
+    rejected = df.loc[rejected_idx].copy()
+    rejected[VALIDATION_ERRORS_COL] = errors
+    logger.info("Validated %d rows: %d valid, %d rejected", len(df), len(valid), len(rejected))
+    return valid, rejected

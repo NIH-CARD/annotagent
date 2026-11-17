@@ -1,0 +1,20 @@
+annotagent
+Copyright (c) DataTecnica
+
+Third-party code provenance
+---------------------------
+
+data-gatherer (https://github.com/VIDA-NYU/data-gatherer)
+  License: MIT (declared in pyproject.toml; the repository has no LICENSE file)
+  Reviewed at commit: 618fb2265061f3d839e146ca0183508562de4834
+  Files reviewed: data_gatherer/llm/hf_model_client.py,
+                  scripts/Local_model_finetuning/train_seq2seq.py, k8s/
+  Code copied: none (Phase 1 contains no model or training code).
+  Any code copied in later phases must carry a comment naming the source file
+  and this commit hash, and this section must be updated.
+
+Data sources (accessed at runtime, not redistributed)
+-----------------------------------------------------
+  Europe PMC SciLite annotations (via the CARD Catalog tables)
+  PubTator3 API, NCBI (https://www.ncbi.nlm.nih.gov/research/pubtator3/)
+  HGNC complete set (https://www.genenames.org/)

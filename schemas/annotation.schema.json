@@ -1,0 +1,130 @@
+{
+  "$defs": {
+    "EntityType": {
+      "description": "Canonical entity types. Source-specific types are mapped onto these.",
+      "enum": [
+        "gene_protein",
+        "variant",
+        "resource",
+        "cell_model",
+        "method",
+        "disease",
+        "chemical",
+        "organism",
+        "biological_process",
+        "cellular_component",
+        "molecular_function",
+        "accession",
+        "relation",
+        "other"
+      ],
+      "title": "EntityType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One annotated span in one paper.\n\nAttributes:\n    paper_id: PMCID (`PMC123`) or PMID (digits only).\n    section: Section name as reported by the source (e.g. `Abstract`, `Methods`).\n    span_text: The annotated text exactly as it appears.\n    char_start: Start offset within the section text, if known.\n    char_end: End offset (exclusive) within the section text, if known.\n    entity_type: Canonical entity type.\n    normalized_id: Identifier in `ontology`, without prefix (e.g. `Q66810`); empty if none.\n    ontology: Namespace of `normalized_id` (e.g. `UniProt`, `NCBIGene`, `MESH`).\n    confidence: Source confidence in [0, 1], if the source provides one.\n    evidence_sentence: Sentence (or context window) containing the span.\n    source: Producer of the annotation (`annotagent`, `scilite`, `pubtator3`).\n    source_version: Version, release or snapshot of the source.\n    source_entity_type: Extension: the source's own type label before mapping.\n    normalized_label: Extension: the source's display name for `normalized_id`.",
+  "properties": {
+    "char_end": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Char End"
+    },
+    "char_start": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Char Start"
+    },
+    "confidence": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Confidence"
+    },
+    "entity_type": {
+      "$ref": "#/$defs/EntityType"
+    },
+    "evidence_sentence": {
+      "default": "",
+      "title": "Evidence Sentence",
+      "type": "string"
+    },
+    "normalized_id": {
+      "default": "",
+      "title": "Normalized Id",
+      "type": "string"
+    },
+    "normalized_label": {
+      "default": "",
+      "title": "Normalized Label",
+      "type": "string"
+    },
+    "ontology": {
+      "default": "",
+      "title": "Ontology",
+      "type": "string"
+    },
+    "paper_id": {
+      "pattern": "^(PMC\\d+|\\d+)$",
+      "title": "Paper Id",
+      "type": "string"
+    },
+    "section": {
+      "default": "",
+      "title": "Section",
+      "type": "string"
+    },
+    "source": {
+      "minLength": 1,
+      "title": "Source",
+      "type": "string"
+    },
+    "source_entity_type": {
+      "default": "",
+      "title": "Source Entity Type",
+      "type": "string"
+    },
+    "source_version": {
+      "default": "",
+      "title": "Source Version",
+      "type": "string"
+    },
+    "span_text": {
+      "minLength": 1,
+      "title": "Span Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "paper_id",
+    "span_text",
+    "entity_type",
+    "source"
+  ],
+  "title": "Annotation",
+  "type": "object"
+}
