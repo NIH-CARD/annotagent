@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Context-aware annotation of biomedical literature: evaluation harness, adapters and rule-based adjudication."
 readme = "README.md"
 requires-python = ">=3.10"
+license = { file = "LICENSE.md" }
 authors = [{ name = "DataTecnica" }]
 dependencies = [
     "pandas>=2.0",

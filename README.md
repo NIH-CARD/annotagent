@@ -87,3 +87,9 @@ empty for SciLite, which reports only prefix/exact/postfix.
 CARD Catalog → data-gatherer → annotagent (as `data-gatherer[annotagent]`).
 annotagent never imports data-gatherer or the catalog; it reads catalog tables
 as read-only files.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): free for noncommercial use, including
+research, education, and use by nonprofits and government institutions.
+Commercial use requires a separate license from DataTecnica.

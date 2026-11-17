@@ -1,5 +1,9 @@
 annotagent
-Copyright (c) DataTecnica
+Required Notice: Copyright (c) 2026 DataTecnica
+
+Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE.md,
+https://polyformproject.org/licenses/noncommercial/1.0.0). Commercial use
+requires a separate license from DataTecnica.
 
 Third-party code provenance
 ---------------------------
@@ -10,6 +14,8 @@ data-gatherer (https://github.com/VIDA-NYU/data-gatherer)
   Files reviewed: data_gatherer/llm/hf_model_client.py,
                   scripts/Local_model_finetuning/train_seq2seq.py, k8s/
   Code copied: none (Phase 1 contains no model or training code).
+  Any MIT-licensed code copied later keeps its MIT copyright notice; MIT permits
+  redistribution inside this noncommercially licensed project.
   Any code copied in later phases must carry a comment naming the source file
   and this commit hash, and this section must be updated.
 
