@@ -11,6 +11,39 @@ Rule-based taggers (SciLite, PubTator3) do not resolve ambiguous mentions in
 context, particularly dataset/cohort/program acronyms that collide with gene
 symbols.
 
+**Origin.** annotagent grew out of
+[nih-card/card_catalog_v0#11](https://github.com/nih-card/card_catalog_v0/issues/11)
+("Add PubTator3 annotation layer"), which proposed PubTator3 next to SciLite for
+normalized gene/variant identifiers. The GP2 mislinking surfaced while comparing the two.
+
+## Architecture (target)
+
+1. **Specialists**: one seq2struct model per entity type (gene_protein, variant,
+   resource, cell_model, method), section text in, structured spans out.
+2. **Orchestrator**: a deterministic DAG over paper sections (not a learned router).
+3. **Adjudication**: resolves cross-type conflicts using in-document abbreviation
+   definitions and a known-resource acronym list.
+4. **Normalization / ontology linking**: maps entities to identifiers (NCBI Gene/HGNC,
+   dbSNP, Cellosaurus, MeSH, plus a resource registry).
+   [SchemaLink](https://github.com/BioDataUniMI/schemalink-api) (UniMi BioData)
+   is the main reference design, both for schema-driven extraction (LinkML classes with
+   per-class ontology `annotators`) and for ontology grounding (OAK / bbop-sqlite
+   ontologies, in [schemalink-engine](https://github.com/BioDataUniMI/schemalink-engine)).
+   Evaluation so far (code reading, 2026-11-17):
+   - its grounding is context-free: the mention string alone is matched exactly
+     against labels and synonyms, then fuzzy-matched; unmatched mentions are dropped.
+     On its own it would not fix GP2;
+   - it has no NCBI Gene, dbSNP or Cellosaurus out of the box, and no offsets or
+     confidence in its outputs; the LLM backend is OpenAI-only;
+   - licenses: engine MIT (reusable with attribution); API and webapp AGPL-3.0
+     (call as a service only, never copy into this repo).
+
+   Plan: reuse the OAK candidate-generation approach and the per-class `annotators`
+   config pattern, and add annotagent's context-aware choice step on top
+   (sentence + candidate definitions + type constraints). Then benchmark exact
+   SchemaLink-style grounding, grounding plus context, and SciLite/PubTator IDs
+   on the labelled GP2 mentions before depending on any of them.
+
 ## Status: Phase 1 — evaluation harness
 
 Before building models we need numbers, not anecdotes. Phase 1 provides:
