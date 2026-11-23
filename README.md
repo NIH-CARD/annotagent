@@ -106,6 +106,38 @@ Strata: `resource_collision` (span is a catalog resource acronym),
 `hgnc_ambiguous` (HGNC string for >1 gene), `hgnc_unambiguous` (control),
 `no_hgnc_match` (e.g. full protein names).
 
+## Gold corpus: CRAFT
+
+[CRAFT](https://github.com/UCDenver-ccp/CRAFT) (CC BY 3.0) is 97 full-text PMC
+articles (mouse genomics) with expert annotations, with offsets, from OBO ontologies:
+CHEBI, CL, GO (BP/CC/MF), MONDO, NCBITaxon, PR, SO, UBERON. It is a read-only input
+(`--craft-dir` / `CRAFT_DIR`, default `data/cache/craft`); only the core annotation
+set of each ontology is read, not the `+extensions` variants.
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/UCDenver-ccp/CRAFT.git data/cache/craft
+git -C data/cache/craft sparse-checkout set --no-cone 'articles/txt/*' 'articles/ids/*' \
+  'concept-annotation/CHEBI/CHEBI/*' 'concept-annotation/CL/CL/*' 'concept-annotation/GO/GO_BP/GO_BP/*' \
+  'concept-annotation/GO/GO_CC/GO_CC/*' 'concept-annotation/GO/GO_MF/GO_MF/*' \
+  'concept-annotation/MONDO/MONDO_without_genotype_annotations/*' 'concept-annotation/NCBITaxon/NCBITaxon/*' \
+  'concept-annotation/PR/PR/*' 'concept-annotation/SO/SO/*' 'concept-annotation/UBERON/UBERON/*'
+
+annotagent craft                      # data/corpus/craft/manifest.tsv, gold.tsv (+ rejected_gold.tsv)
+annotagent europepmc --corpus craft   # scilite.tsv, from the Europe PMC Annotations API
+annotagent pubtator --corpus craft    # pubtator3.tsv
+annotagent score-gold --corpus craft  # scores/gold_scores.tsv, scores/unaligned_<source>.tsv
+```
+
+`score-gold` places each source's mentions on the CRAFT text by matching span and
+surrounding context (SciLite has no offsets; PubTator3 offsets are on its own text),
+maps their IDs into each CRAFT ontology (MONDO SSSOM for MeSH/UMLS/OMIM → MONDO;
+PR promapping plus MGI/HGNC for UniProt/NCBI Gene → PR), then scores per ontology:
+span detection (ID ignored), lenient and strict mention linking, and per-paper
+concepts. See `annotagent/eval/gold.py` for definitions. Known caveats: ID matching
+is exact, so annotation-policy differences count as errors (CRAFT tags "mice" as
+the genus *Mus*, NCBITaxon:10088; PubTator3 uses *Mus musculus*, 10090); PubTator3
+chemicals (MeSH) have no route to CHEBI; neither source covers CL, UBERON or SO.
+
 ## Output contract
 
 One row per (paper, span): `paper_id`, `section`, `span_text`, `char_start`,

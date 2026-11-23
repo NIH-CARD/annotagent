@@ -14,6 +14,9 @@
         "biological_process",
         "cellular_component",
         "molecular_function",
+        "cell_type",
+        "anatomy",
+        "sequence_feature",
         "accession",
         "relation",
         "other"

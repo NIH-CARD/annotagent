@@ -1,0 +1,43 @@
+[
+ {
+  "source": "PMC",
+  "extId": "111",
+  "pmcid": "PMC1001",
+  "annotations": [
+   {
+    "prefix": "Mice lacking ",
+    "exact": "Grik2",
+    "postfix": " show agenesis",
+    "tags": [
+     {
+      "name": "grik2",
+      "uri": "https://www.uniprot.org/uniprotkb/P39087/entry"
+     }
+    ],
+    "id": "x1",
+    "type": "Gene_Proteins",
+    "section": "Abstract (http://purl.org/dc/terms/abstract)",
+    "provider": "Europe PMC"
+   },
+   {
+    "prefix": "",
+    "exact": "Mutations in Grik2 cause it.",
+    "postfix": "",
+    "tags": [
+     {
+      "name": "grik2",
+      "uri": "https://www.ensembl.org/Mus_musculus/Gene/Summary?g=ENSMUSG00000056073"
+     },
+     {
+      "name": "agenesis",
+      "uri": "https://www.ebi.ac.uk/ols/ontologies/efo/terms?short_form=MONDO_0009022"
+     }
+    ],
+    "id": "x2",
+    "type": "Gene Disease Relationship",
+    "section": "Abstract (http://purl.org/dc/terms/abstract)",
+    "provider": "Open Targets Platform"
+   }
+  ]
+ }
+]

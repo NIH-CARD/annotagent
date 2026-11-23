@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<annotations textSource="111.txt">
+  <annotation>
+    <mention id="UBERON_Instance_1" />
+    <annotator id="UBERON_Instance_9">Annotator</annotator>
+    <span start="61" end="66" />
+    <spannedText>brain</spannedText>
+  </annotation>
+  <classMention id="UBERON_Instance_1">
+    <mentionClass id="UBERON:0000955">brain</mentionClass>
+  </classMention>
+</annotations>

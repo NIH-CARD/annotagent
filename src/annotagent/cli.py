@@ -3,7 +3,8 @@
 Corpus files live under `<data>/corpus/<name>/` with fixed names, so commands
 chain without path plumbing:
   manifest.tsv, scilite.tsv, pubtator3.tsv, adjudicated_<source>.tsv,
-  labelling_sheet_<source>.tsv, scores/, rejected_*.tsv, suppressed_*.tsv
+  labelling_sheet_<source>.tsv, gold.tsv (CRAFT), scores/, rejected_*.tsv,
+  suppressed_*.tsv, scores/unaligned_*.tsv
 """
 
 import argparse
@@ -11,17 +12,18 @@ import logging
 import sys
 from pathlib import Path
 
+import pandas as pd
 from dotenv import load_dotenv
 
 from annotagent import corpus as corpus_mod
-from annotagent.adapters import pubtator, scilite
+from annotagent.adapters import craft, europepmc, pubtator, scilite
 from annotagent.audit.acronym_collisions import find_collisions
-from annotagent.eval import sampler, score
+from annotagent.eval import align, gold, sampler, score
 from annotagent.io import read_tsv, write_rejected, write_tsv
 from annotagent.paths import (
     PROJECT_ROOT, catalog_dir, catalog_inventory, catalog_misc_publications, catalog_scilite, data_dir,
 )
-from annotagent.resources import hgnc
+from annotagent.resources import hgnc, mappings
 from annotagent.resources.inventory import load_resource_acronyms
 from annotagent.rules.abbreviations import adjudicate
 from annotagent.schema import json_schema_text
@@ -75,6 +77,49 @@ def cmd_pubtator(args) -> None:
     valid, rejected = pubtator.to_contract(docs.values())
     write_tsv(valid, cdir / "pubtator3.tsv")
     write_rejected(rejected, cdir / "rejected_pubtator3.tsv")
+
+
+def cmd_craft(args) -> None:
+    """Build the CRAFT corpus: manifest (with text paths) and gold annotations."""
+    root = craft.craft_dir(args.craft_dir)
+    cdir = _corpus_dir("craft")
+    write_tsv(craft.manifest(root), cdir / "manifest.tsv")
+    valid, rejected = craft.load(root)
+    write_tsv(valid, cdir / "gold.tsv")
+    write_rejected(rejected, cdir / "rejected_gold.tsv")
+
+
+def cmd_europepmc(args) -> None:
+    """Fetch SciLite annotations from the Europe PMC API for the corpus papers."""
+    cdir = _corpus_dir(args.corpus)
+    manifest = read_tsv(cdir / "manifest.tsv")
+    valid, rejected = europepmc.to_contract(europepmc.EuropePMCClient().fetch(manifest["pmcid"]))
+    write_tsv(valid, cdir / "scilite.tsv")
+    write_rejected(rejected, cdir / "rejected_scilite.tsv")
+    logger.info("SciLite entity types: %s", valid["entity_type"].value_counts().to_dict())
+
+
+def cmd_score_gold(args) -> None:
+    """Score sources against a gold file with offsets, per ontology (mention and concept level)."""
+    cdir = _corpus_dir(args.corpus)
+    manifest = read_tsv(cdir / "manifest.tsv")
+    if "text_path" not in manifest.columns:
+        raise ValueError(f"{cdir / 'manifest.tsv'} has no text_path column; score-gold needs reference texts")
+    texts = {p: Path(t).read_text(encoding="utf-8") for p, t in zip(manifest["paper_id"], manifest["text_path"])}
+    gold_df = read_tsv(cdir / args.gold)
+    xwalk = mappings.build_crosswalk(hgnc.load(hgnc.download()), refresh=args.refresh_mappings)
+    tables = []
+    for name in args.compare:
+        preds = read_tsv(cdir / f"{name}.tsv")
+        aligned, unaligned = align.align(preds, texts)
+        write_tsv(unaligned, cdir / "scores" / f"unaligned_{name}.tsv")
+        table = gold.score_source(gold_df, aligned, xwalk, papers=set(preds["paper_id"]))
+        table.insert(0, "source", name)
+        table.insert(3, "pred_rows", len(preds))
+        table.insert(4, "aligned_rows", len(aligned))
+        tables.append(table)
+    out = pd.concat(tables, ignore_index=True)
+    write_tsv(out.round(4), cdir / "scores" / "gold_scores.tsv")
 
 
 def cmd_adjudicate(args) -> None:
@@ -151,6 +196,21 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "pubtator":
             s.add_argument("--abstract-only", action="store_true", help="Do not request full text")
         s.set_defaults(func=func)
+
+    s = sub.add_parser("craft", help=cmd_craft.__doc__)
+    s.add_argument("--craft-dir", help="CRAFT checkout (default: $CRAFT_DIR or <cache>/craft)")
+    s.set_defaults(func=cmd_craft)
+
+    s = sub.add_parser("europepmc", help=cmd_europepmc.__doc__)
+    s.add_argument("--corpus", default="craft")
+    s.set_defaults(func=cmd_europepmc)
+
+    s = sub.add_parser("score-gold", help=cmd_score_gold.__doc__)
+    s.add_argument("--corpus", default="craft")
+    s.add_argument("--gold", default="gold.tsv", help="Gold file name in the corpus directory")
+    s.add_argument("--compare", nargs="+", default=["pubtator3", "scilite"], help="Corpus file stems to score")
+    s.add_argument("--refresh-mappings", action="store_true", help="Re-download ID mapping files")
+    s.set_defaults(func=cmd_score_gold)
 
     s = sub.add_parser("adjudicate", help=cmd_adjudicate.__doc__)
     s.add_argument("--corpus", default="gp2")

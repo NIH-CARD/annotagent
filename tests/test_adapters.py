@@ -12,6 +12,11 @@ def test_parse_tag_uri():
     assert scilite.parse_tag_uri("http://linkedlifedata.com/resource/umls/id/C0002395") == ("UMLS", "C0002395")
     assert scilite.parse_tag_uri("http://identifiers.org/dbsnp:rs3115534") == ("dbSNP", "rs3115534")
     assert scilite.parse_tag_uri("https://omim.org/entry/168600") == ("OMIM", "168600")
+    assert scilite.parse_tag_uri("https://www.ebi.ac.uk/ols/ontologies/efo/terms?short_form=MONDO_0005041") == (
+        "MONDO", "MONDO:0005041")
+    assert scilite.parse_tag_uri("http://compbio.charite.de/hpoweb/showterm?id=HP:0003712") == ("HP", "HP:0003712")
+    assert scilite.parse_tag_uri("http://browser.ihtsdotools.org/?perspective=full&conceptId1=58236001") == (
+        "SCTID", "58236001")
     assert scilite.parse_tag_uri("") == ("", "")
     assert scilite.parse_tag_uri("https://example.org/x/1") == ("example.org", "https://example.org/x/1")
 

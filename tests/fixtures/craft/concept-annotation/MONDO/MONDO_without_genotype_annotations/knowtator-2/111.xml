@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<knowtator-project>
+    <document id="111" text-file="111.txt">
+        <annotation annotator="Default" id="111-1" motivation="" type="identity">
+            <class id="http://purl.obolibrary.org/obo/MONDO_0009022" label="'corpus callosum, agenesis of'"/>
+            <span end="35" id="111-2" start="24">agenesis of</span>
+            <span end="55" id="111-3" start="40">corpus callosum</span>
+        </annotation>
+        <annotation annotator="Default" id="111-4" motivation="" type="identity">
+            <class id="http://purl.obolibrary.org/obo/MONDO_0000001" label="'disease'"/>
+            <span end="5" id="111-5" start="1">ice</span>
+        </annotation>
+    </document>
+</knowtator-project>
