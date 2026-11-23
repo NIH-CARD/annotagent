@@ -1,0 +1,5 @@
+# Stage 2: SapBERT nearest neighbours over full ontologies; grounds generated names; builds rerank candidates.
+stage: sapbert
+model: cambridgeltl/SapBERT-from-PubMedBERT-fulltext
+corpora: [gp2, craft]
+batch_size: 1024

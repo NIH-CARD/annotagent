@@ -1,0 +1,7 @@
+# Stage 3: the LLM chooses among candidate terms (SapBERT + sieve + generated-name candidates).
+stage: rerank
+model: Qwen/Qwen3-30B-A3B-Instruct-2507
+corpora: [gp2, craft]
+max_model_len: 8192
+gpu_memory_utilization: 0.9
+max_candidates: 20

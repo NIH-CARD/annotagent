@@ -23,7 +23,9 @@ from annotagent.io import read_tsv, write_rejected, write_tsv
 from annotagent.paths import (
     PROJECT_ROOT, catalog_dir, catalog_inventory, catalog_misc_publications, catalog_scilite, data_dir,
 )
-from annotagent.resources import hgnc, mappings
+from annotagent.linking import lexical, sources as link_sources, tasks as link_tasks
+from annotagent.linking import score as link_score
+from annotagent.resources import hgnc, mappings, ontology
 from annotagent.resources.inventory import load_resource_acronyms
 from annotagent.rules.abbreviations import adjudicate
 from annotagent.schema import json_schema_text
@@ -122,6 +124,120 @@ def cmd_score_gold(args) -> None:
     write_tsv(out.round(4), cdir / "scores" / "gold_scores.tsv")
 
 
+def _linking_dir() -> Path:
+    return data_dir() / "linking"
+
+
+ALL_TARGETS = list(ontology.OBO_ONTOLOGIES) + ["HGNC"]
+
+
+def _redirects() -> dict[str, dict[str, str]]:
+    out = {}
+    for prefix in ALL_TARGETS:
+        path = ontology.ontology_dir(prefix) / "redirect.tsv"
+        if path.exists():
+            red = read_tsv(path)
+            out[prefix] = dict(zip(red["old"], red["new"]))
+    return out
+
+
+def _paper_texts(corpus: str) -> dict[str, str]:
+    """Full texts by paper_id: CRAFT from its text files, others from the PubTator3 cache."""
+    manifest = read_tsv(_corpus_dir(corpus) / "manifest.tsv")
+    if "text_path" in manifest.columns:
+        return {p: Path(t).read_text(encoding="utf-8") for p, t in zip(manifest["paper_id"], manifest["text_path"])}
+    docs = pubtator.PubTatorClient().fetch(manifest["pmid"], full=True)
+    return {pubtator.doc_pmcid(d) or pubtator.doc_pmid(d): pubtator.document_text(d) for d in docs.values()}
+
+
+def cmd_ontologies(args) -> None:
+    """Download target ontologies and build their name dictionaries."""
+    for prefix in args.prefixes:
+        if prefix == "HGNC":
+            path = hgnc.download()
+            meta = path.with_suffix(".meta.json")
+            version = meta.read_text().split('"retrieved_at": "')[1].split('"')[0] if meta.exists() else ""
+            ontology.build_hgnc(hgnc.load(path), version=f"hgnc_complete_set {version}")
+        else:
+            ontology.build_from_obo(prefix, ontology.download_obo(ontology.OBO_ONTOLOGIES[prefix]))
+
+
+def cmd_link_task(args) -> None:
+    """Build the linking tasks (gold spans + gold IDs) for CRAFT and GP2."""
+    out = _linking_dir() / "tasks"
+    redirects = _redirects()
+    cdir = _corpus_dir("craft")
+    craft_task = link_tasks.craft_task(read_tsv(cdir / "gold.tsv"), read_tsv(cdir / "manifest.tsv"), redirects)
+    no_dict = ~craft_task["target"].isin(ALL_TARGETS)
+    write_rejected(craft_task[no_dict].assign(_validation_errors="no dictionary for target ontology"),
+                   out / "rejected_craft.tsv")
+    write_tsv(link_tasks.add_long_forms(craft_task[~no_dict], _paper_texts("craft")), out / "craft.tsv")
+    hgnc_df = hgnc.load(hgnc.download())
+    collisions = read_tsv(data_dir() / "audit" / "acronym_collisions.tsv")
+    task, rejected = link_tasks.gp2_task(
+        read_tsv(data_dir() / "review" / "gp2" / "annotation_review.tsv"), link_tasks.GeneMapper(hgnc_df),
+        mappings.build_crosswalk(hgnc_df), redirects, set(collisions["abbreviation"].str.upper()),
+    )
+    write_tsv(link_tasks.add_long_forms(task, _paper_texts("gp2")), out / "gp2.tsv")
+    write_rejected(rejected, out / "rejected_gp2.tsv")
+
+
+def cmd_link(args) -> None:
+    """Run a CPU linker (exact, sieve, sources) on a linking task."""
+    task = read_tsv(_linking_dir() / "tasks" / f"{args.corpus}.tsv")
+    out = _linking_dir() / "predictions" / args.corpus
+    if args.method == "sources":
+        hgnc_df = hgnc.load(hgnc.download())
+        xwalk = mappings.build_crosswalk(hgnc_df)
+        if args.corpus == "craft":
+            cdir = _corpus_dir("craft")
+            gold_df, texts = read_tsv(cdir / "gold.tsv"), _paper_texts("craft")
+            for name in ("pubtator3", "scilite"):
+                aligned, _ = align.align(read_tsv(cdir / f"{name}.tsv"), texts)
+                write_tsv(link_sources.craft_predictions(gold_df, aligned, xwalk, name), out / f"{name}.tsv")
+        else:
+            review = read_tsv(data_dir() / "review" / "gp2" / "annotation_review.tsv")
+            genes, redirects = link_tasks.GeneMapper(hgnc_df), _redirects()
+            for name in ("pubtator3", "scilite"):
+                write_tsv(link_sources.gp2_predictions(review, name, genes, xwalk, redirects), out / f"{name}.tsv")
+        return
+    indexes = {t: lexical.NameIndex(ontology.load(t)) for t in sorted(set(task["target"]))}
+    if args.method == "exact":
+        preds = lexical.link_exact(task, indexes)
+    else:
+        preds = lexical.link_sieve(task, indexes, _paper_texts(args.corpus))
+    write_tsv(preds, out / f"{args.method}.tsv")
+
+
+def cmd_link_score(args) -> None:
+    """Score every predictions file found for the linking tasks."""
+    tables = []
+    for corpus in args.corpora:
+        task = read_tsv(_linking_dir() / "tasks" / f"{corpus}.tsv")
+        ontos = {t: ontology.load(t) for t in sorted(set(task["target"]))}
+        task["lexical"] = link_score.lexical_stratum(task, ontos)
+        outcomes = {}
+        for path in sorted((_linking_dir() / "predictions" / corpus).glob("*.tsv")):
+            outcomes[path.stem] = link_score.mention_outcomes(task, read_tsv(path), ontos)
+            write_tsv(outcomes[path.stem], _linking_dir() / "scores" / corpus / f"outcomes_{path.stem}.tsv")
+        if outcomes:
+            tables.append(link_score.summarize(outcomes))
+    write_tsv(pd.concat(tables, ignore_index=True), _linking_dir() / "scores" / "linking_scores.tsv")
+
+
+def cmd_link_gpu(args) -> None:
+    """Run a GPU linking stage (gen, sapbert, rerank) from a YAML config."""
+    import yaml
+
+    from annotagent.linking import stages
+
+    config = yaml.safe_load(Path(args.config).read_text())
+    if args.corpora:
+        config["corpora"] = args.corpora
+    logger.info("Linking stage config: %s", config)
+    stages.run(config)
+
+
 def cmd_adjudicate(args) -> None:
     """Run the baseline adjudicator over one source's corpus annotations."""
     cdir = _corpus_dir(args.corpus)
@@ -211,6 +327,27 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--compare", nargs="+", default=["pubtator3", "scilite"], help="Corpus file stems to score")
     s.add_argument("--refresh-mappings", action="store_true", help="Re-download ID mapping files")
     s.set_defaults(func=cmd_score_gold)
+
+    s = sub.add_parser("ontologies", help=cmd_ontologies.__doc__)
+    s.add_argument("--prefixes", nargs="+", default=ALL_TARGETS, choices=ALL_TARGETS)
+    s.set_defaults(func=cmd_ontologies)
+
+    s = sub.add_parser("link-task", help=cmd_link_task.__doc__)
+    s.set_defaults(func=cmd_link_task)
+
+    s = sub.add_parser("link", help=cmd_link.__doc__)
+    s.add_argument("--corpus", choices=["craft", "gp2"], required=True)
+    s.add_argument("--method", choices=["exact", "sieve", "sources"], required=True)
+    s.set_defaults(func=cmd_link)
+
+    s = sub.add_parser("link-score", help=cmd_link_score.__doc__)
+    s.add_argument("--corpora", nargs="+", default=["craft", "gp2"])
+    s.set_defaults(func=cmd_link_score)
+
+    s = sub.add_parser("link-gpu", help=cmd_link_gpu.__doc__)
+    s.add_argument("--config", required=True, help="YAML stage config, e.g. configs/linking/sapbert.yaml")
+    s.add_argument("--corpora", nargs="+", help="Override the config's corpora")
+    s.set_defaults(func=cmd_link_gpu)
 
     s = sub.add_parser("adjudicate", help=cmd_adjudicate.__doc__)
     s.add_argument("--corpus", default="gp2")

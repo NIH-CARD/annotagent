@@ -1,0 +1,58 @@
+# One GPU stage of the linking comparison. STAGE is gen | sapbert | rerank (see configs/linking/).
+# Render and submit with: deploy/k8s/submit.sh <stage>
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annotagent-link-STAGE
+  labels: {app: annotagent, stage: STAGE}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: annotagent, stage: STAGE}
+    spec:
+      restartPolicy: Never
+      securityContext:  # cluster policy: GPU pods must not run as root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+      containers:
+        - name: link
+          image: vllm/vllm-openai:v0.29.0
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              export HOME=/tmp/home && mkdir -p "$HOME"
+              # Image packages are read-only for this user: put the code on PYTHONPATH and add
+              # only missing light dependencies, without their deps, so image numpy/torch stay.
+              missing=$(python3 -c "import importlib.util as u; print(' '.join(p for m, p in [('pandas','pandas==2.3.3 python-dateutil pytz tzdata six'), ('dotenv','python-dotenv'), ('yaml','pyyaml'), ('pydantic','pydantic'), ('requests','requests')] if u.find_spec(m) is None))")
+              if [ -n "$missing" ]; then python3 -m pip install --quiet --no-deps --target /tmp/pydeps $missing; fi
+              export PYTHONPATH=/workspace/code/src:/tmp/pydeps
+              python3 -m annotagent.cli link-gpu --config /workspace/code/configs/linking/STAGE.yaml
+          env:
+            - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 96Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "16", memory: 120Gi, nvidia.com/gpu: 1}
+          volumeMounts:
+            - {name: work, mountPath: /workspace}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: annotagent-pvc}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 16Gi}

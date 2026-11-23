@@ -1,0 +1,28 @@
+# Small CPU pod that mounts the PVC, used only to copy code/data in and results out. Delete when done.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: annotagent-sync
+  labels: {app: annotagent}
+spec:
+  restartPolicy: Never
+  securityContext:  # same non-root user as the GPU jobs, so files on the PVC stay writable for both
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+  containers:
+    - name: sync
+      image: python:3.12-slim
+      command: ["sleep", "86400"]
+      env:
+        - {name: HOME, value: /tmp}
+      resources:
+        requests: {cpu: "1", memory: 2Gi}
+        limits: {cpu: "2", memory: 4Gi}
+      volumeMounts:
+        - {name: work, mountPath: /workspace}
+  volumes:
+    - name: work
+      persistentVolumeClaim: {claimName: annotagent-pvc}

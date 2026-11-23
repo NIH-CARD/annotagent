@@ -1,0 +1,12 @@
+# Storage for annotagent code, linking data, model weights (HF cache) and outputs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: annotagent-pvc
+  labels: {app: annotagent}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: csi-rbd-3-sc
+  resources:
+    requests:
+      storage: 100Gi
