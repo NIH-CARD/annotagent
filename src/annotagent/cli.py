@@ -8,6 +8,7 @@ chain without path plumbing:
 """
 
 import argparse
+import json
 import logging
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ from dotenv import load_dotenv
 from annotagent import corpus as corpus_mod
 from annotagent.adapters import craft, europepmc, pubtator, scilite
 from annotagent.audit.acronym_collisions import find_collisions
-from annotagent.eval import align, gold, sampler, score
+from annotagent.eval import align, blind, gold, sampler, score
 from annotagent.io import read_tsv, write_rejected, write_tsv
 from annotagent.paths import (
     PROJECT_ROOT, catalog_dir, catalog_inventory, catalog_misc_publications, catalog_scilite, data_dir,
@@ -142,7 +143,9 @@ def _redirects() -> dict[str, dict[str, str]]:
 
 
 def _paper_texts(corpus: str) -> dict[str, str]:
-    """Full texts by paper_id: CRAFT from its text files, others from the PubTator3 cache."""
+    """Full texts by paper_id: CRAFT from its text files, gp2_full from the review texts, others from PubTator3."""
+    if corpus == "gp2_full":  # every GP2 paper, incl. those PubTator3 has no full text for
+        return {p.stem: p.read_text(encoding="utf-8") for p in sorted((data_dir() / "review" / "gp2" / "texts").glob("*.txt"))}
     manifest = read_tsv(_corpus_dir(corpus) / "manifest.tsv")
     if "text_path" in manifest.columns:
         return {p: Path(t).read_text(encoding="utf-8") for p, t in zip(manifest["paper_id"], manifest["text_path"])}
@@ -180,6 +183,17 @@ def cmd_link_task(args) -> None:
     )
     write_tsv(link_tasks.add_long_forms(task, _paper_texts("gp2")), out / "gp2.tsv")
     write_rejected(rejected, out / "rejected_gp2.tsv")
+    gold_path = _blind_dir() / "gold_recall.tsv"
+    if not gold_path.exists():
+        logger.warning("No %s; skipping the gp2_full task (run blind-score first)", gold_path)
+        return
+    items = read_tsv(_blind_dir() / "blind_annotations.tsv")
+    contexts = dict(zip(zip(items["paper_id"], items["span_norm"]), items["example_context"]))
+    gold_df = read_tsv(gold_path)
+    term_ids = {t: set(ontology.load(t).terms["curie"]) for t in sorted(set(link_tasks.TARGETS.values()))}
+    full, rejected_full = link_tasks.gp2_full_task(task, gold_df, contexts, term_ids, redirects)
+    write_tsv(link_tasks.add_long_forms(full, _paper_texts("gp2_full")), out / "gp2_full.tsv")
+    write_rejected(rejected_full, out / "rejected_gp2_full.tsv")
 
 
 def cmd_link(args) -> None:
@@ -291,6 +305,71 @@ def cmd_audit_collisions(args) -> None:
     write_tsv(df, data_dir() / "audit" / "acronym_collisions.tsv")
 
 
+def _blind_dir() -> Path:
+    return data_dir() / "review" / "gp2" / "blind"
+
+
+def cmd_blind_prep(args) -> None:
+    """Split GP2 full texts into chunks for blind annotation (see annotagent.eval.blind)."""
+    texts = {p.stem: p.read_text(encoding="utf-8") for p in sorted((data_dir() / "review" / "gp2" / "texts").glob("*.txt"))}
+    out = _blind_dir()
+    (out / "chunks").mkdir(parents=True, exist_ok=True)
+    (out / "annotations").mkdir(exist_ok=True)
+    work = blind.chunk_texts(texts, args.max_chars)
+    for w in work:
+        (out / "chunks" / f"{w['paper_id']}.part{w['chunk']}.txt").write_text(w.pop("text"), encoding="utf-8")
+    (out / "workitems.json").write_text(json.dumps(work))
+    logger.info("Wrote %d chunks and %s", len(work), out / "workitems.json")
+
+
+def _blind_items():
+    out = _blind_dir()
+    work = json.loads((out / "workitems.json").read_text())
+    rows, rejected, problems = blind.load_annotations(work, out / "annotations", out / "chunks")
+    if problems:
+        raise RuntimeError(f"{len(problems)} annotation files unusable; redo them first: {problems}")
+    write_rejected(rejected, out / "rejected_blind.tsv")
+    items = blind.merge_items(rows)
+    write_tsv(items, out / "blind_annotations.tsv")
+    review = blind.tool_gold(read_tsv(data_dir() / "review" / "gp2" / "annotation_review.tsv"))
+    return items, review
+
+
+def cmd_blind_candidates(args) -> None:
+    """Validate blind annotations and write the verification candidates."""
+    out = _blind_dir()
+    items, review = _blind_items()
+    cand = blind.candidates(items, review)
+    write_tsv(cand, out / "candidates.tsv")
+    work = []
+    for w, part in blind.verify_work(cand):
+        write_tsv(part[["cand_id", "span_text", "entity_type", "normalized_id", "n_occurrences", "example_context",
+                        "tool_items"]], out / "verify_items" / f"{w['p']}.part{w['k']}.tsv")
+        work.append(w)
+    (out / "verify_workitems.json").write_text(json.dumps(work))
+
+
+def cmd_blind_score(args) -> None:
+    """Build the recall gold from blind annotation + verification and score SciLite/PubTator3 recall."""
+    out = _blind_dir()
+    items, review = _blind_items()
+    cand = read_tsv(out / "candidates.tsv")
+    fresh = blind.candidates(items, review)
+    if fresh["cand_id"].tolist() != cand["cand_id"].tolist() or (fresh["span_norm"] != cand["span_norm"]).any():
+        raise RuntimeError("Candidates changed since verification; rerun blind-candidates and the verification")
+    checks, problems = blind.load_checks(json.loads((out / "verify_workitems.json").read_text()), out / "verify")
+    if problems and not args.allow_missing:
+        raise RuntimeError(f"Verification incomplete: {problems} (use --allow-missing to score anyway)")
+    checked = cand.merge(checks, on="cand_id", how="left").fillna("")
+    write_tsv(checked, out / "candidates_checked.tsv")
+    pt = read_tsv(_corpus_dir("gp2") / "pubtator3.tsv")
+    fulltext = set(pt.loc[~pt["section"].str.lower().isin(["title", "abstract"]), "paper_id"])
+    gold_df = blind.add_hits(blind.build_gold(items, checked, review), review, items, fulltext)
+    write_tsv(gold_df, out / "gold_recall.tsv")
+    write_tsv(blind.recall_summary(gold_df), out / "recall_summary.tsv")
+    write_tsv(blind.top_misses(gold_df), out / "tool_misses_top.tsv")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser."""
     p = argparse.ArgumentParser(prog="annotagent", description=__doc__.splitlines()[0])
@@ -336,12 +415,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_link_task)
 
     s = sub.add_parser("link", help=cmd_link.__doc__)
-    s.add_argument("--corpus", choices=["craft", "gp2"], required=True)
+    s.add_argument("--corpus", choices=["craft", "gp2", "gp2_full"], required=True)
     s.add_argument("--method", choices=["exact", "sieve", "sources"], required=True)
     s.set_defaults(func=cmd_link)
 
     s = sub.add_parser("link-score", help=cmd_link_score.__doc__)
-    s.add_argument("--corpora", nargs="+", default=["craft", "gp2"])
+    s.add_argument("--corpora", nargs="+", default=["craft", "gp2", "gp2_full"])
     s.set_defaults(func=cmd_link_score)
 
     s = sub.add_parser("link-gpu", help=cmd_link_gpu.__doc__)
@@ -375,6 +454,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--refresh-hgnc", action="store_true")
     s.add_argument("--no-scilite", action="store_true", help="Skip SciLite mention counts")
     s.set_defaults(func=cmd_audit_collisions)
+
+    s = sub.add_parser("blind-prep", help=cmd_blind_prep.__doc__)
+    s.add_argument("--max-chars", type=int, default=40000)
+    s.set_defaults(func=cmd_blind_prep)
+
+    s = sub.add_parser("blind-candidates", help=cmd_blind_candidates.__doc__)
+    s.set_defaults(func=cmd_blind_candidates)
+
+    s = sub.add_parser("blind-score", help=cmd_blind_score.__doc__)
+    s.add_argument("--allow-missing", action="store_true", help="Score even if some verification files are missing")
+    s.set_defaults(func=cmd_blind_score)
     return p
 
 

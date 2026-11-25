@@ -40,7 +40,7 @@ spec:
               missing=$(python3 -c "import importlib.util as u; print(' '.join(p for m, p in [('pandas','pandas==2.3.3 python-dateutil pytz tzdata six'), ('dotenv','python-dotenv'), ('yaml','pyyaml'), ('pydantic','pydantic'), ('requests','requests')] if u.find_spec(m) is None))")
               if [ -n "$missing" ]; then python3 -m pip install --quiet --no-deps --target /tmp/pydeps $missing; fi
               export PYTHONPATH=/workspace/code/src:/tmp/pydeps
-              python3 -m annotagent.cli link-gpu --config /workspace/code/configs/linking/STAGE.yaml
+              python3 -m annotagent.cli link-gpu --config /workspace/code/configs/linking/STAGE.yaml LINKARGS
           env:
             - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
             - {name: HF_HOME, value: /workspace/hf}

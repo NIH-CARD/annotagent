@@ -193,3 +193,53 @@ def gp2_task(review: pd.DataFrame, genes: GeneMapper, xwalk: Crosswalk, redirect
     logger.info("GP2 task: %d mentions from %d review items (%d rejected); per target %s",
                 len(task), len(review), len(rejected), task["target"].value_counts().to_dict())
     return task, rejected
+
+
+def gp2_full_task(gp2: pd.DataFrame, gold: pd.DataFrame, contexts: dict[tuple[str, str], str],
+                  term_ids: dict[str, set[str]], redirects: dict[str, dict[str, str]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Linking task over the recall gold set (`review/gp2/blind/gold_recall.tsv`, see annotagent.eval.blind).
+
+    Gold items already in the GP2 review task keep that row (same mention_id, so source predictions
+    still match). Other items need a verifier-confirmed ID in the target ontology. Stratum:
+    `tool_found` if SciLite or PubTator3 tagged the string with that type (lenient), else `tool_missed`.
+
+    Args:
+        gp2: The GP2 review task (`gp2_task`).
+        gold: Recall gold with hit flags (`annotagent.eval.blind.add_hits`).
+        contexts: {(paper_id, normalized span): example context} from the blind annotations.
+        term_ids: {target prefix: current term CURIEs}.
+        redirects: {prefix: {old: current}}.
+
+    Returns:
+        (task, rejected) — rejected gold items carry `_validation_errors`.
+    """
+    from annotagent.eval.blind import norm_span
+
+    old = {(r.paper_id, norm_span(r.span_text), r.target): r._asdict() for r in gp2.itertuples(index=False)}
+    rows, rejected, no_target = [], [], 0
+    for g in gold.itertuples(index=False):
+        target = TARGETS.get(g.entity_type)
+        if target is None:
+            no_target += 1
+            continue
+        stratum = "tool_found" if str(g.tools_any_overlap) == "True" else "tool_missed"
+        prev = old.get((g.paper_id, g.span_norm, target))
+        if prev is not None:
+            rows.append({**prev, "corpus": "gp2_full", "stratum": stratum, "n_occurrences": g.n_occurrences})
+            continue
+        red = redirects.get(target, {})
+        ids = {red.get(c, c) for c in g.gold_ids.split(";") if c.startswith(f"{target}:")}
+        ids &= term_ids.get(target, set())
+        if not ids:
+            rejected.append({**g._asdict(), VALIDATION_ERRORS_COL: f"no current {target} term among gold_ids {g.gold_ids!r}"})
+            continue
+        key = (g.paper_id, g.span_text, target)
+        rows.append({"mention_id": _mention_id("gp2_full", *key), "corpus": "gp2_full", "paper_id": g.paper_id,
+                     "span_text": g.span_text, "context": contexts.get((g.paper_id, g.span_norm), ""),
+                     "entity_type": g.entity_type, "target": target, "gold_ids": ";".join(sorted(ids)),
+                     "n_occurrences": g.n_occurrences, "stratum": stratum, "long_form": ""})
+    task = pd.DataFrame(rows, columns=TASK_COLUMNS)
+    logger.info("GP2 full task: %d mentions (%d reused from the review task), %d rejected, %d of a type with no "
+                "target ontology; strata %s", len(task), task["mention_id"].isin(gp2["mention_id"]).sum(),
+                len(rejected), no_target, task["stratum"].value_counts().to_dict())
+    return task, pd.DataFrame(rejected, columns=[*gold.columns, VALIDATION_ERRORS_COL])

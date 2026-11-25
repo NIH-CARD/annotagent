@@ -106,6 +106,23 @@ Strata: `resource_collision` (span is a catalog resource acronym),
 `hgnc_ambiguous` (HGNC string for >1 gene), `hgnc_unambiguous` (control),
 `no_hgnc_match` (e.g. full protein names).
 
+### Recall gold (blind annotation)
+
+The reviewed tool annotations (`data/review/gp2/annotation_review.tsv`) only judge spans the
+tools proposed. To measure what they miss, Claude agents annotate every full text from
+scratch without seeing tool output, and a second agent verifies every entity the tools did
+not produce (`annotagent/eval/blind.py`; agent prompts in `workflows/`, run with the Claude
+Code Workflow tool). Results: `reports/gp2_ner_recall.md`.
+
+```bash
+annotagent blind-prep                     # data/review/gp2/blind/chunks/, workitems.json
+# run workflows/gp2-blind-annotation.js   -> blind/annotations/<paper>.part<k>.json
+annotagent blind-candidates               # blind_annotations.tsv, candidates.tsv, verify_items/
+# run workflows/gp2-blind-verify.js       -> blind/verify/<paper>.part<k>.json
+annotagent blind-score                    # gold_recall.tsv, recall_summary.tsv, tool_misses_top.tsv
+annotagent link-task                      # also builds the gp2_full linking task from gold_recall.tsv
+```
+
 ## Gold corpus: CRAFT
 
 [CRAFT](https://github.com/UCDenver-ccp/CRAFT) (CC BY 3.0) is 97 full-text PMC

@@ -119,6 +119,26 @@ def test_gene_mapper_and_gp2_task():
     assert by_span.loc["PD", "gold_ids"] == "MONDO:0005180"
     assert len(rejected) == 2 and rejected["_validation_errors"].str.contains("no gold ID|no target").all()
 
+    # gp2_full: recall gold over the same paper (see annotagent.eval.blind)
+    gold = pd.DataFrame([
+        {"paper_id": "PMC1", "span_norm": "pd", "entity_type": "disease", "span_text": "PD",
+         "gold_ids": "MESH:D010300", "n_occurrences": "4", "tools_any_overlap": "True"},
+        {"paper_id": "PMC1", "span_norm": "early-onset pd", "entity_type": "disease", "span_text": "early-onset PD",
+         "gold_ids": "MONDO:0000001", "n_occurrences": "2", "tools_any_overlap": "False"},  # obsolete -> redirected
+        {"paper_id": "PMC1", "span_norm": "tremor", "entity_type": "disease", "span_text": "tremor",
+         "gold_ids": "", "n_occurrences": "1", "tools_any_overlap": "False"},  # no MONDO term
+        {"paper_id": "PMC1", "span_norm": "gp2", "entity_type": "resource", "span_text": "GP2",
+         "gold_ids": "resource:GP2", "n_occurrences": "9", "tools_any_overlap": "False"},  # no target ontology
+    ])
+    full, rej = tasks.gp2_full_task(task, gold, {("PMC1", "early-onset pd"): "with early-onset PD"},
+                                    {"MONDO": {"MONDO:0005180"}}, {"MONDO": {"MONDO:0000001": "MONDO:0005180"}})
+    f = full.set_index("span_text")
+    assert f.loc["PD", "mention_id"] == by_span.loc["PD", "mention_id"]  # reused row keeps source predictions
+    assert f.loc["PD", ["stratum", "corpus", "n_occurrences"]].tolist() == ["tool_found", "gp2_full", "4"]
+    assert f.loc["early-onset PD", ["gold_ids", "stratum", "context"]].tolist() == [
+        "MONDO:0005180", "tool_missed", "with early-onset PD"]
+    assert rej["span_text"].tolist() == ["tremor"] and "GP2" not in f.index
+
 
 def test_mention_outcomes_and_summary(mondo):
     task = _task([
