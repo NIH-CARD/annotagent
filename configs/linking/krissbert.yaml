@@ -1,0 +1,9 @@
+# KRISSBERT re-ranking of the rerank-stage candidate lists, with name prototypes and
+# name + CRAFT-train prototypes (see linking/krissbert.py).
+stage: krissbert
+model: microsoft/BiomedNLP-KRISSBERT-PubMed-UMLS-EL
+corpora: [craft, gp2_full]
+max_names: 8
+craft_cap: 20
+max_candidates: 20
+batch_size: 256

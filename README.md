@@ -155,6 +155,21 @@ is exact, so annotation-policy differences count as errors (CRAFT tags "mice" as
 the genus *Mus*, NCBITaxon:10088; PubTator3 uses *Mus musculus*, 10090); PubTator3
 chemicals (MeSH) have no route to CHEBI; neither source covers CL, UBERON or SO.
 
+### Encoder models: GLiNER detection, KRISSBERT re-ranking
+
+```bash
+annotagent link-texts                      # data/linking/texts/{craft,gp2_full}/ for the GPU job
+deploy/k8s/submit.sh encoders --apply      # GLiNER (2 models x 3 label wordings) then KRISSBERT
+annotagent detect-score                    # wording + threshold per type chosen on dev, scored on test
+annotagent link-score                      # adds krissbert_names / krissbert_names_craft rows
+```
+
+GLiNER types are given as label wordings (`linking/gliner.py` `WORDINGS`); the choice per
+type is made on the CRAFT dev split and 6 GP2 dev papers only (`eval/detect.py`). KRISSBERT
+re-ranks the rerank-stage candidates by similarity to prototypes: ontology names, plus
+CRAFT training-split mentions in context (`linking/krissbert.py`); for that variant only
+CRAFT dev/test strata are fair.
+
 ## Output contract
 
 One row per (paper, span): `paper_id`, `section`, `span_text`, `char_start`,

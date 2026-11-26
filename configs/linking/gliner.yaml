@@ -1,0 +1,9 @@
+# GLiNER zero-shot detection (evaluation): every model x label wording (see linking/gliner.py WORDINGS)
+# at a low threshold; wording and threshold per type are chosen on dev data by `annotagent detect-score`.
+stage: gliner
+models: [urchade/gliner_medium-v2.1, Ihor/gliner-biomed-base-v1.0]
+wordings: [A, B, C]
+corpora: [craft, gp2_full]
+threshold: 0.1
+batch_size: 16
+max_words: 200

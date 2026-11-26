@@ -19,12 +19,12 @@ from dotenv import load_dotenv
 from annotagent import corpus as corpus_mod
 from annotagent.adapters import craft, europepmc, pubtator, scilite
 from annotagent.audit.acronym_collisions import find_collisions
-from annotagent.eval import align, blind, gold, sampler, score
+from annotagent.eval import align, blind, detect, gold, sampler, score
 from annotagent.io import read_tsv, write_rejected, write_tsv
 from annotagent.paths import (
     PROJECT_ROOT, catalog_dir, catalog_inventory, catalog_misc_publications, catalog_scilite, data_dir,
 )
-from annotagent.linking import lexical, sources as link_sources, tasks as link_tasks
+from annotagent.linking import gliner as link_gliner, lexical, sources as link_sources, tasks as link_tasks
 from annotagent.linking import score as link_score
 from annotagent.resources import hgnc, mappings, ontology
 from annotagent.resources.inventory import load_resource_acronyms
@@ -370,6 +370,102 @@ def cmd_blind_score(args) -> None:
     write_tsv(blind.top_misses(gold_df), out / "tool_misses_top.tsv")
 
 
+def cmd_link_texts(args) -> None:
+    """Write full texts to <data>/linking/texts/<corpus>/<paper_id>.txt for the GPU detection stage."""
+    for corpus in args.corpora:
+        texts = _paper_texts(corpus)
+        out = _linking_dir() / "texts" / corpus
+        out.mkdir(parents=True, exist_ok=True)
+        for p, t in texts.items():
+            (out / f"{p}.txt").write_text(t, encoding="utf-8")
+        logger.info("Wrote %d texts to %s", len(texts), out)
+
+
+def _tool_spans_craft(types: list[str]) -> pd.DataFrame:
+    """SciLite/PubTator3 CRAFT predictions placed on the CRAFT texts, typed, for span scoring."""
+    cdir = _corpus_dir("craft")
+    texts = _paper_texts("craft")
+    parts = []
+    for name in ("scilite", "pubtator3"):
+        aligned, _ = align.align(read_tsv(cdir / f"{name}.tsv"), texts)
+        retype = aligned["source_entity_type"].map(detect.SCILITE_SOURCE_TYPES) if name == "scilite" else None
+        if retype is not None:
+            aligned = aligned.assign(entity_type=retype.fillna(aligned["entity_type"]))
+        aligned = aligned[aligned["entity_type"].isin([*types, "go"])]
+        parts.append(pd.DataFrame({"source": name, "paper_id": aligned["paper_id"],
+                                   "char_start": aligned["ref_start"], "char_end": aligned["ref_end"],
+                                   "entity_type": aligned["entity_type"]}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def _test_rows(corpus: str, score, preds: pd.DataFrame, test_p: set[str], gold_df: pd.DataFrame) -> pd.DataFrame:
+    """Per-type test scores, an ALL row (micro, our types only) and, on CRAFT, a GO-any-aspect row."""
+    s = score(preds[preds["entity_type"] != "go"], test_p).drop(columns="f1")
+    rows = [s, pd.DataFrame([detect.micro(s)])]
+    if corpus == "craft":
+        g, p = gold_df[gold_df["paper_id"].isin(test_p)], preds[preds["paper_id"].isin(test_p)]
+        rows.append(detect.span_scores(detect.with_go(g), detect.with_go(p), ["go"]))
+    return pd.concat(rows, ignore_index=True).assign(corpus=corpus)
+
+
+def cmd_detect_score(args) -> None:
+    """Choose GLiNER label wording/threshold per type on dev data, then score detectors on test data."""
+    scores, selections = [], []
+    for corpus in args.corpora:
+        types = link_gliner.CORPUS_TYPES[corpus]
+        runs = {}
+        for path in sorted((_linking_dir() / "detections" / corpus).glob("*__*.tsv")):
+            model, wording = path.stem.rsplit("__", 1)
+            runs[(model, wording)] = read_tsv(path)
+        if corpus == "craft":
+            split = dict(zip(*[read_tsv(_corpus_dir("craft") / "manifest.tsv")[c] for c in ("paper_id", "split")]))
+            gold_df = read_tsv(_corpus_dir("craft") / "gold.tsv")
+            gold_df = gold_df[gold_df["entity_type"].isin(types)]
+            dev_p = {p for p, s in split.items() if s == "dev"}
+            test_p = {p for p, s in split.items() if s == "test"}
+
+            def score(preds, papers):
+                return detect.span_scores(gold_df[gold_df["paper_id"].isin(papers)],
+                                          preds[preds["paper_id"].isin(papers)], types).assign(f1=lambda d: d.span_f1)
+        else:
+            gold_df = read_tsv(_blind_dir() / "gold_recall.tsv")
+            papers = sorted(set(gold_df["paper_id"]))
+            dev_p = detect.gp2_dev_papers(papers)
+            test_p = set(papers) - dev_p
+
+            def score(preds, papers):
+                items = detect.to_items(preds[preds["paper_id"].isin(papers)])
+                return detect.item_scores(gold_df[gold_df["paper_id"].isin(papers)], items,
+                                          types).assign(f1=lambda d: d.item_f1)
+        logger.info("%s: %d GLiNER runs; %d dev and %d test papers", corpus, len(runs), len(dev_p), len(test_p))
+        if runs:
+            sel = detect.select(detect.sweep(runs, lambda p: score(p, dev_p), types))
+            selections.append(sel.assign(corpus=corpus))
+            for model in sorted({m for m, _ in runs}):
+                for config in ("per_type", "single"):
+                    scores.append(_test_rows(corpus, score, detect.apply(runs, sel, model, config), test_p, gold_df)
+                                  .assign(method=f"gliner {model} ({config})"))
+        if corpus == "craft":
+            tools = _tool_spans_craft(types)
+            for name, g in tools.groupby("source"):
+                scores.append(_test_rows(corpus, score, g.drop(columns="source"), test_p, gold_df).assign(method=name))
+        else:
+            g = gold_df[gold_df["paper_id"].isin(test_p)]
+            for name in ("scilite", "pubtator3", "tools_any"):
+                rows = [{"entity_type": t, "n_gold": int((g.entity_type == t).sum()),
+                         "item_r": (g[g.entity_type == t][name] == "True").mean(),
+                         "overlap_r": (g[g.entity_type == t][f"{name}_overlap"] == "True").mean()} for t in types]
+                rows.append({"entity_type": "ALL", "n_gold": len(g), "item_r": (g[name] == "True").mean(),
+                             "overlap_r": (g[f"{name}_overlap"] == "True").mean()})
+                scores.append(pd.DataFrame(rows).assign(corpus=corpus, method=name))
+    out = _linking_dir() / "scores"
+    lead = ["corpus", "method", "entity_type"]
+    table = pd.concat(scores, ignore_index=True)
+    write_tsv(table[lead + [c for c in table.columns if c not in lead]].round(4), out / "detection_scores.tsv")
+    if selections:
+        write_tsv(pd.concat(selections, ignore_index=True).round(4), out / "detection_selection.tsv")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser."""
     p = argparse.ArgumentParser(prog="annotagent", description=__doc__.splitlines()[0])
@@ -456,6 +552,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_audit_collisions)
 
     s = sub.add_parser("blind-prep", help=cmd_blind_prep.__doc__)
+    s = sub.add_parser("link-texts", help=cmd_link_texts.__doc__)
+    s.add_argument("--corpora", nargs="+", default=["craft", "gp2_full"])
+    s.set_defaults(func=cmd_link_texts)
+
+    s = sub.add_parser("detect-score", help=cmd_detect_score.__doc__)
+    s.add_argument("--corpora", nargs="+", default=["craft", "gp2_full"])
+    s.set_defaults(func=cmd_detect_score)
+
     s.add_argument("--max-chars", type=int, default=40000)
     s.set_defaults(func=cmd_blind_prep)
 

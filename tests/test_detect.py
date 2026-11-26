@@ -1,0 +1,135 @@
+import numpy as np
+import pandas as pd
+
+from annotagent.eval import detect
+from annotagent.linking import gliner, krissbert
+
+TEXT = ("The Global Parkinson's Genetics Program (GP2) genotyped cases.\n"
+        "GP2 is expressed in pancreatic acinar cells. LRRK2 kinase activity was measured. ") * 3
+
+
+def test_chunk_text_covers_text_with_offsets():
+    chunks = gliner.chunk_text(TEXT, max_words=12)
+    assert len(chunks) > 1
+    for off, c in chunks:
+        assert TEXT[off:off + len(c)] == c
+    assert "".join(c for _, c in chunks).count("GP2") == TEXT.count("GP2")
+
+
+def test_label_map_wordings_and_shared_labels():
+    a = gliner.label_map("A", gliner.GP2_TYPES)
+    assert a["research resource"] == "resource" and "cell type" not in a
+    c = gliner.label_map("C", ["sequence_feature", "variant"])
+    assert c["mutation"] == "sequence_feature" and c["SNP"] == "variant"
+    assert set(gliner.label_map("B", gliner.CRAFT_TYPES).values()) == set(gliner.CRAFT_TYPES)
+
+
+def _spans(rows):
+    return pd.DataFrame(rows, columns=["paper_id", "char_start", "char_end", "entity_type"])
+
+
+def test_span_scores_overlap_and_exact():
+    gold = _spans([("P1", 0, 10, "disease"), ("P1", 20, 25, "disease"), ("P1", 30, 35, "chemical")])
+    pred = _spans([("P1", 2, 8, "disease"), ("P1", 20, 25, "disease"), ("P1", 40, 45, "disease"),
+                   ("P1", 30, 35, "disease")])  # last one: right place, wrong type
+    s = detect.span_scores(gold, pred, ["disease", "chemical"]).set_index("entity_type")
+    assert s.loc["disease", "span_r"] == 1.0 and s.loc["disease", "span_p"] == 0.5
+    assert s.loc["disease", "exact_r"] == 0.5 and s.loc["chemical", "span_r"] == 0.0
+    allrow = detect.micro(s.reset_index())
+    assert allrow["span_r"] == 2 / 3 and allrow["n_pred"] == 4
+
+
+def test_item_scores_gp2():
+    gold = pd.DataFrame({"paper_id": ["P1", "P1", "P2"], "span_norm": ["gp2", "early-onset pd", "lrrk2"],
+                         "entity_type": ["resource", "disease", "gene_protein"]})
+    pred = detect.to_items(pd.DataFrame({"paper_id": ["P1", "P1", "P1", "P2"],
+                                         "span_text": ["GP2", "GP2", "onset PD", "LRRK2"],
+                                         "entity_type": ["resource", "resource", "disease", "gene_protein"]}))
+    s = detect.item_scores(gold, pred, ["resource", "disease", "gene_protein"]).set_index("entity_type")
+    assert s.loc["resource", ["item_p", "item_r"]].tolist() == [1.0, 1.0]
+    assert s.loc["disease", "item_r"] == 0.0 and s.loc["disease", "overlap_r"] == 1.0
+    assert detect.micro(s.reset_index())["item_r"] == 2 / 3
+
+
+def test_sweep_select_apply_uses_dev_choice():
+    gold = _spans([("P1", 0, 5, "disease"), ("P1", 10, 15, "chemical")])
+    runs = {
+        ("m", "A"): pd.DataFrame({"paper_id": ["P1", "P1"], "char_start": [0, 50], "char_end": [5, 55],
+                                  "entity_type": ["disease", "disease"], "score": [0.9, 0.2]}),
+        ("m", "B"): pd.DataFrame({"paper_id": ["P1"], "char_start": [10], "char_end": [15],
+                                  "entity_type": ["chemical"], "score": [0.35]}),
+    }
+    types = ["disease", "chemical"]
+    score = lambda p: detect.span_scores(gold, p, types).assign(f1=lambda d: d.span_f1)  # noqa: E731
+    sel = detect.select(detect.sweep(runs, score, types))
+    per = sel[sel.config == "per_type"].set_index("entity_type")
+    assert per.loc["disease", "wording"] == "A" and per.loc["disease", "threshold"] == 0.3
+    assert per.loc["chemical", "wording"] == "B" and per.loc["chemical", "threshold"] == 0.1
+    chosen = detect.apply(runs, sel, "m", "per_type")
+    assert sorted(chosen["entity_type"]) == ["chemical", "disease"]
+    assert detect.gp2_dev_papers(["P3", "P1", "P2"], n=2) == detect.gp2_dev_papers(["P1", "P2", "P3"], n=2)
+
+
+def test_krissbert_prototypes_and_rerank():
+    assert krissbert.split_context("GP2", "the GP2 consortium") == ("the ", " consortium")
+    assert krissbert.split_context("gp2", "the GP2 consortium") == ("the ", " consortium")
+    assert krissbert.split_context("x", "no match") == ("", "")
+    names = pd.DataFrame({"curie": ["C:1", "C:1", "C:1", "C:2"], "name": ["alpha", "a1", "alfa", "beta"],
+                          "scope": ["related", "label", "exact", "label"]})
+    np_ = krissbert.name_prototypes({"C:1", "C:2"}, names, max_names=2)
+    assert np_[np_.curie == "C:1"]["mention"].tolist() == ["a1", "alfa"]
+    task = pd.DataFrame({"span_text": ["x"] * 5, "context": [f"x in sentence {i}" for i in range(5)],
+                         "gold_ids": ["C:1"] * 4 + ["C:1;C:2"]})
+    tp = krissbert.task_prototypes(task, cap=3)
+    assert (tp.curie == "C:1").sum() == 3 and (tp.curie == "C:2").sum() == 1
+    cands = pd.DataFrame({"mention_id": ["m1", "m1", "m1"], "rank": ["1", "2", "3"], "curie": ["C:1", "C:2", "C:3"]})
+    protos = np.array([[1.0, 0.0], [0.0, 1.0]])
+    preds = krissbert.rerank(pd.DataFrame({"mention_id": ["m1", "m2"]}), cands, {"m1": np.array([0.1, 0.99])},
+                             ["C:1", "C:2"], protos, "krissbert_names")
+    assert preds["curie"].tolist() == ["C:2", "C:1", "C:3"] and preds["rank"].tolist() == [1, 2, 3]
+
+
+class _FakeGliner:
+    """Stand-in for GLiNER.inference: tags every 'GP2' in each passage with the first label."""
+
+    def inference(self, texts, labels, threshold, batch_size, flat_ner):
+        out = []
+        for t in texts:
+            i = t.find("GP2")
+            out.append([{"start": i, "end": i + 3, "text": "GP2", "label": labels[0], "score": 0.9}] if i >= 0 else [])
+        return out
+
+
+def test_gliner_detect_maps_to_document_offsets():
+    det = gliner.detect(_FakeGliner(), {"P1": TEXT}, {"research resource": "resource"}, max_words=12)
+    assert len(det) > 0 and set(det["entity_type"]) == {"resource"}
+    assert all(TEXT[s:e] == "GP2" for s, e in zip(det["char_start"], det["char_end"]))
+
+
+class _FakeTok:
+    cls_token_id, sep_token_id, pad_token_id = 1, 2, 0
+
+    def encode(self, s, add_special_tokens=False):
+        return [10] * len(s.split())
+
+
+def test_krissbert_ids_balance_context():
+    enc = krissbert.Encoder.__new__(krissbert.Encoder)
+    enc.tok, enc.max_length, enc.ent = _FakeTok(), 16, [7, 8]
+    ids = enc._ids("a " * 30, "GP2", "b " * 30)
+    assert len(ids) == 16 and ids[0] == 1 and ids[-1] == 2
+    m = ids.index(7)
+    assert ids[m + 2] == 8 and abs((m - 1) - (len(ids) - 2 - (m + 2))) <= 1  # mention centred
+    short = enc._ids("", "GP2", "b " * 30)
+    assert short[1] == 7 and len(short) == 16  # unused left room goes to the right context
+
+
+def test_stage_dispatch_without_model_key(monkeypatch):
+    from annotagent.linking import stages
+
+    seen = []
+    monkeypatch.setattr(stages, "run_gliner", lambda cfg: seen.append(cfg["stage"]))
+    monkeypatch.setattr(stages, "run_krissbert", lambda cfg: seen.append(cfg["stage"]))
+    stages.run({"stage": "gliner", "models": ["m"]})  # GLiNER configs list `models`, no `model`
+    stages.run({"stage": "krissbert", "model": "k"})
+    assert seen == ["gliner", "krissbert"]

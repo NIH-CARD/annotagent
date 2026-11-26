@@ -1,0 +1,58 @@
+# Encoder-model GPU stages (GLiNER detection, KRISSBERT re-ranking): small BERT-sized models, so a
+# plain Python image with a CUDA torch wheel instead of the vLLM image used by the LLM stages.
+# STAGES is a space-separated list of configs/linking/<stage>.yaml run in order.
+# Render and submit with: deploy/k8s/submit.sh encoders [--apply]
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annotagent-link-encoders
+  labels: {app: annotagent, stage: encoders}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: annotagent, stage: encoders}
+    spec:
+      restartPolicy: Never
+      securityContext:  # cluster policy: GPU pods must not run as root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+      containers:
+        - name: link
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              python -m venv /tmp/venv
+              /tmp/venv/bin/pip install --quiet torch "transformers<5.23" gliner pandas sentencepiece tiktoken \
+                protobuf pyyaml python-dotenv pydantic requests
+              export PYTHONPATH=/workspace/code/src
+              for stage in STAGES; do
+                /tmp/venv/bin/python -m annotagent.cli link-gpu --config /workspace/code/configs/linking/$stage.yaml
+              done
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "16", memory: 96Gi, nvidia.com/gpu: 1}
+          volumeMounts:
+            - {name: work, mountPath: /workspace}
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: annotagent-pvc}

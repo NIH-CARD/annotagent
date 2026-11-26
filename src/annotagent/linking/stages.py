@@ -7,6 +7,10 @@ Stages, run in this order (each reads what the previous wrote under `<data>/link
            -> predictions/<corpus>/{sapbert,sapbert_abbrev,gen_sapbert,gen_sieve}.tsv,
               candidates/<corpus>.tsv
   rerank   LLM picks among candidates                    -> predictions/<corpus>/llm_rerank.tsv
+  krissbert  KRISSBERT re-ranks the same candidates by prototype similarity
+           -> predictions/<corpus>/krissbert_{names,names_craft}.tsv
+  gliner   (detection, not linking) GLiNER spans over full texts per model and label wording
+           -> detections/<corpus>/<model>__<wording>.tsv; scored by `annotagent detect-score`
 
 Config keys: stage, model, corpora (list), and optional stage parameters
 (batch_size, max_model_len, gpu_memory_utilization, max_candidates).
@@ -15,6 +19,7 @@ Paths come from `ANNOTAGENT_DATA_DIR`, so the same config runs locally or in a p
 
 import logging
 
+import numpy as np
 import pandas as pd
 
 from annotagent.io import read_tsv, write_tsv
@@ -75,7 +80,7 @@ def run(config: dict) -> None:
     Args:
         config: Parsed YAML config (see module docstring).
     """
-    stage, model = config["stage"], config["model"]
+    stage, model = config["stage"], config.get("model")
     corpora = config.get("corpora", ["gp2", "craft"])
     if stage == "gen":
         from annotagent.linking.llm import Generator, run_gen
@@ -111,5 +116,81 @@ def run(config: dict) -> None:
             info = candidate_info(set(cands["curie"]), set(task["target"]))
             preds = run_rerank(task, cands, info, gen, config.get("max_candidates", 20))
             write_tsv(preds, _ldir() / "predictions" / corpus / "llm_rerank.tsv")
+    elif stage == "gliner":
+        run_gliner(config)
+    elif stage == "krissbert":
+        run_krissbert(config)
     else:
         raise ValueError(f"Unknown stage {stage!r}")
+
+
+def _device() -> str:
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def run_gliner(config: dict) -> None:
+    """GLiNER detections for every (model, wording, corpus) -> `detections/<corpus>/<model>__<wording>.tsv`.
+
+    Texts come from `linking/texts/<corpus>/<paper_id>.txt` (written by `annotagent link-texts`).
+
+    Args:
+        config: stage config with models, wordings, corpora and optional threshold, batch_size, max_words.
+    """
+    from annotagent.linking import gliner
+
+    device = _device()
+    for name in config["models"]:
+        model = gliner.load_model(name, device)
+        for corpus in config.get("corpora", ["craft", "gp2_full"]):
+            tdir = _ldir() / "texts" / corpus
+            texts = {p.stem: p.read_text(encoding="utf-8") for p in sorted(tdir.glob("*.txt"))}
+            logger.info("GLiNER %s on %s: %d texts", name, corpus, len(texts))
+            for wording in config.get("wordings", list(gliner.WORDINGS)):
+                labels = gliner.label_map(wording, gliner.CORPUS_TYPES[corpus])
+                det = gliner.detect(model, texts, labels, config.get("threshold", 0.1),
+                                    config.get("batch_size", 16), config.get("max_words", 200))
+                write_tsv(det, _ldir() / "detections" / corpus / f"{name.split('/')[-1]}__{wording}.tsv")
+        del model
+
+
+def run_krissbert(config: dict) -> None:
+    """KRISSBERT re-ranking of candidate lists -> `predictions/<corpus>/krissbert_{names,names_craft}.tsv`.
+
+    Args:
+        config: stage config with model, corpora and optional max_names, craft_cap, max_candidates, batch_size.
+    """
+    from annotagent.linking import krissbert
+
+    enc = krissbert.Encoder(config.get("model", krissbert.MODEL), _device(), batch_size=config.get("batch_size", 256))
+    craft_train = _task("craft")
+    craft_train = craft_train[craft_train["stratum"] == "train"]
+    craft_protos = krissbert.task_prototypes(craft_train, config.get("craft_cap", 20))
+    craft_vecs = enc.encode(craft_protos)
+    k = config.get("max_candidates", 20)
+    for corpus in config.get("corpora", ["craft", "gp2_full"]):
+        task = _task(corpus)
+        cands = read_tsv(_ldir() / "candidates" / f"{corpus}.tsv")
+        cands = cands[cands["rank"].astype(int) <= k]
+        curies = set(cands["curie"])
+        names = pd.concat([ontology.load(t).names for t in sorted(set(task["target"]))], ignore_index=True)
+        name_protos = krissbert.name_prototypes(curies, names, config.get("max_names", 8))
+        name_vecs = enc.encode(name_protos)
+        ment = task[["mention_id", "span_text", "context"]].copy()
+        lr = [krissbert.split_context(s, c) for s, c in zip(ment["span_text"], ment["context"])]
+        ment["left"], ment["right"], ment["mention"] = [x for x, _ in lr], [y for _, y in lr], ment["span_text"]
+        uniq = ment.drop_duplicates(["left", "mention", "right"])
+        uvecs = enc.encode(uniq)
+        key = {k3: v for k3, v in zip(zip(uniq["left"], uniq["mention"], uniq["right"]), uvecs)}
+        mvecs = {m: key[(a, b, c)] for m, a, b, c in zip(ment["mention_id"], ment["left"], ment["mention"], ment["right"])}
+        logger.info("KRISSBERT %s: %d mentions (%d unique), %d name prototypes for %d concepts",
+                    corpus, len(ment), len(uniq), len(name_protos), len(curies))
+        out = _ldir() / "predictions" / corpus
+        write_tsv(krissbert.rerank(task, cands, mvecs, name_protos["curie"].tolist(), name_vecs,
+                                   "krissbert_names", k), out / "krissbert_names.tsv")
+        keep = craft_protos["curie"].isin(curies).to_numpy()
+        both_curies = name_protos["curie"].tolist() + craft_protos.loc[keep, "curie"].tolist()
+        both_vecs = np.concatenate([name_vecs, craft_vecs[keep]])
+        write_tsv(krissbert.rerank(task, cands, mvecs, both_curies, both_vecs, "krissbert_names_craft", k),
+                  out / "krissbert_names_craft.tsv")
