@@ -1,8 +1,8 @@
 # annotagent
 
-Context-aware annotation of biomedical literature. annotagent will run a set of
-specialised seq2struct extractors (one per entity type), then reconcile and
-normalize their outputs. It starts as a fix for a concrete failure in the
+Context-aware annotation of biomedical literature: find entity mentions in paper
+chunks, link them to ontology terms (or a resource registry) using their context,
+and reconcile the results. It starts as a fix for a concrete failure in the
 [CARD Catalog](https://alzheimersdatahub.org): Europe PMC SciLite tags **GP2**
 (the Global Parkinson's Genetics Program) as a gene/protein and links it to an
 unrelated viral fusion protein (UniProt Q66810, "GP2-delta").
@@ -18,31 +18,64 @@ normalized gene/variant identifiers. The GP2 mislinking surfaced while comparing
 
 ## Architecture (target)
 
-1. **Specialists**: one seq2struct model per entity type (gene_protein, variant,
-   resource, cell_model, method), section text in, structured spans out.
-2. **Orchestrator**: a deterministic DAG over paper sections (not a learned router).
-3. **Adjudication**: resolves cross-type conflicts using in-document abbreviation
-   definitions and a known-resource acronym list.
-4. **Normalization / ontology linking**: maps entities to identifiers (NCBI Gene/HGNC,
-   dbSNP, Cellosaurus, MeSH, plus a resource registry).
-   [SchemaLink](https://github.com/BioDataUniMI/schemalink-api) (UniMi BioData)
-   is the main reference design, both for schema-driven extraction (LinkML classes with
-   per-class ontology `annotators`) and for ontology grounding (OAK / bbop-sqlite
-   ontologies, in [schemalink-engine](https://github.com/BioDataUniMI/schemalink-engine)).
-   Evaluation so far (code reading, 2026-11-17):
-   - its grounding is context-free: the mention string alone is matched exactly
-     against labels and synonyms, then fuzzy-matched; unmatched mentions are dropped.
-     On its own it would not fix GP2;
-   - it has no NCBI Gene, dbSNP or Cellosaurus out of the box, and no offsets or
-     confidence in its outputs; the LLM backend is OpenAI-only;
-   - licenses: engine MIT (reusable with attribution); API and webapp AGPL-3.0
-     (call as a service only, never copy into this repo).
+annotagent and [data-gatherer](https://github.com/VIDA-NYU/data-gatherer) are
+independent peers, composed by the CARD Catalog (see [Composition](#composition)).
+data-gatherer fetches, parses and chunks papers; annotagent routes each chunk and
+annotates it; the catalog dispatches and stores. Scores below are from the Phase 1
+harness (`reports/`, `data/linking/scores/`): CRAFT is human gold; GP2 labels are
+silver (Claude-made), so GP2 differences under ~2–3 points are not meaningful.
 
-   Plan: reuse the OAK candidate-generation approach and the per-class `annotators`
-   config pattern, and add annotagent's context-aware choice step on top
-   (sentence + candidate definitions + type constraints). Then benchmark exact
-   SchemaLink-style grounding, grounding plus context, and SciLite/PubTator IDs
-   on the labelled GP2 mentions before depending on any of them.
+```
+ data-gatherer   fetch · parse (XML / HTML / PDF+GROBID) · chunk
+                 (`from_sections_to_corpus`: model-sized chunks with section titles)
+        │   catalog adapter → Chunk (schema.py)
+        ▼
+ 0. PREPROCESS   document-level abbreviation table (Schwartz–Hearst); passage sizing per model
+        ▼
+ 1. ROUTE        per chunk, multi-label flags: which entity types may be here?
+        │        signals: detector type scores · section title · patterns (accessions, DOIs, rsIDs)
+        │                 · resource-registry / acronym hits. Tuned for recall; replaces
+        │                 data-gatherer's dataset-only retrieval step.
+        │   catalog dispatches by flag:
+        ├──► dataset  → data-gatherer's dataset extractor (fine-tuned Flan-T5)
+        └──► other types → annotagent annotators:
+ 2. DETECT       spans + type; ambiguous acronyms may keep more than one type
+        │        best so far: SciLite/PubTator3 (genes, organisms, diseases)
+        │                     ∪ GLiNER-biomed (resources, chemicals, cell types, anatomy, GO, SO)
+        │        CRAFT test span F1: GLiNER-biomed 0.55 · SciLite 0.38 · PubTator3 0.36
+        │        GP2 resource recall: GLiNER-biomed 0.55 · both tools 0.02
+        ▼
+ 3. CANDIDATES   shortlist over full ontologies for every possible type of the span:
+        │        SapBERT (+ in-paper long form) · dictionary sieve · resource registry · NIL
+        │        right ID in top 5: 93% CRAFT · 94% GP2
+        ▼
+ 4. CHOOSE       pick one candidate (or NIL) from the sentence context; the type is
+        │        final here (e.g. "GP2": HGNC:GP2 vs resource:GP2 vs NIL)
+        │        best so far: KRISSBERT vs in-domain example mentions (prototypes);
+        │        fallback SapBERT top-1; option LLM reranker
+        │        CRAFT test strict acc@1: KRISSBERT+CRAFT examples 0.831 · SapBERT+abbrev 0.808 · LLM 0.665
+        ▼
+ 5. ADJUDICATE   chunk → document offsets · overlaps · one sense per paper · NIL
+        ▼
+    Annotation (schema.py) → catalog tables
+```
+
+Built and measured: preprocessing rules, detection by the tools and GLiNER,
+candidates, the KRISSBERT/LLM choice step, all as evaluation stages on CRAFT and GP2
+(`annotagent/linking/`, `annotagent/eval/`). Not built yet: the router, the resource
+registry and NIL candidates, GP2-domain prototypes, a fine-tuned detector (BERT tagger,
+compared with a T5 seq2struct), the annotator registry and an end-to-end run.
+
+**SchemaLink** ([schemalink-api](https://github.com/BioDataUniMI/schemalink-api),
+UniMi BioData) remains the reference design for schema-driven extraction (LinkML
+classes with per-class ontology `annotators`) and OAK-based grounding
+([schemalink-engine](https://github.com/BioDataUniMI/schemalink-engine)). From code
+reading (2026-11-17): its grounding is context-free (exact, then fuzzy, label/synonym
+match on the mention string; unmatched mentions are dropped), so on its own it would
+not fix GP2; it has no NCBI Gene, dbSNP or Cellosaurus out of the box, and no offsets
+or confidence; licenses are MIT (engine, reusable with attribution) and AGPL-3.0 (API
+and webapp: call as a service only, never copy into this repo). Its exact grounding is
+benchmarked here as the `exact` linker (CRAFT test acc@1 0.553).
 
 ## Status: Phase 1 — evaluation harness
 
@@ -58,9 +91,14 @@ Before building models we need numbers, not anecdotes. Phase 1 provides:
 | Labelling-sheet sampler (stratified by ambiguity) | `annotagent.eval.sampler` |
 | Scoring per source / stratum | `annotagent.eval.score` |
 | Resource-acronym × HGNC collision audit | `annotagent.audit.acronym_collisions` |
+| Input contract (`Chunk`) | `annotagent.schema`, `schemas/chunk.schema.json` |
+| CRAFT gold corpus and per-ontology scoring | `annotagent.adapters.craft`, `annotagent.eval.gold` |
+| Linking on given spans: exact, sieve, SapBERT, LLM, KRISSBERT | `annotagent.linking` |
+| GP2 recall gold (blind annotation + verification) | `annotagent.eval.blind`, `workflows/` |
+| Detector scoring with dev-set selection (GLiNER, tools) | `annotagent.eval.detect`, `annotagent.linking.gliner` |
 
-Not built yet: specialists, training, orchestrator (`annotagent/specialists/`
-and `annotagent/orchestrator.py` are placeholders).
+Not built yet: router, annotator registry, trained models, end-to-end orchestration
+(`annotagent/specialists/` and `annotagent/orchestrator.py` are placeholders).
 
 ## Install
 
