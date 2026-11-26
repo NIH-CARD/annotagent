@@ -1,7 +1,12 @@
-"""Output contract shared by every annotation source (annotagent, SciLite, PubTator3).
+"""Contracts between annotagent and whatever composes it (e.g. the CARD Catalog).
 
-One row per (paper, span). Character offsets are relative to the start of the
-`section` text they were found in, and are optional because some sources
+`Chunk` (input): one passage of a document, as produced by any chunker
+(data-gatherer, or annotagent's own corpus loaders). annotagent never imports the
+producer; the composer adapts its format to this model.
+
+`Annotation` (output): shared by every annotation source (annotagent, SciLite,
+PubTator3). One row per (paper, span). Character offsets are relative to the start of
+the `section` text they were found in, and are optional because some sources
 (SciLite) only report a mention with its surrounding words.
 """
 
@@ -87,18 +92,48 @@ class Annotation(BaseModel):
         return self
 
 
+class Chunk(BaseModel):
+    """One passage of a document handed to annotagent (input contract).
+
+    Attributes:
+        doc_id: Document identifier as used by the producer (PMCID, PMID, DOI, URL, ...).
+        chunk_id: Identifier of the passage, unique within the document.
+        section: Section title the passage comes from (e.g. `Methods`, `Data availability`).
+        text: Passage text.
+        char_start: Offset of `text` in the producer's full document text, if known; lets the
+            composer map span offsets inside the passage back onto the document.
+        source: Producer of the chunk (e.g. `data-gatherer`).
+        source_version: Version or commit of the producer.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    doc_id: str = Field(min_length=1)
+    chunk_id: str = Field(min_length=1)
+    section: str = ""
+    text: str = Field(min_length=1)
+    char_start: int | None = Field(default=None, ge=0)
+    source: str = ""
+    source_version: str = ""
+
+
 CONTRACT_COLUMNS: list[str] = list(Annotation.model_fields)
 _OPTIONAL_NUMERIC = ("char_start", "char_end", "confidence")
 
 
 def json_schema() -> dict:
-    """Return the JSON schema of the contract."""
+    """Return the JSON schema of the output contract (`Annotation`)."""
     return Annotation.model_json_schema()
 
 
 def json_schema_text() -> str:
-    """Return the JSON schema serialized exactly as committed in `schemas/`."""
+    """Return the `Annotation` JSON schema serialized exactly as committed in `schemas/`."""
     return json.dumps(json_schema(), indent=2, sort_keys=True) + "\n"
+
+
+def chunk_json_schema_text() -> str:
+    """Return the `Chunk` JSON schema serialized exactly as committed in `schemas/`."""
+    return json.dumps(Chunk.model_json_schema(), indent=2, sort_keys=True) + "\n"
 
 
 def _row_to_kwargs(row: dict) -> dict:

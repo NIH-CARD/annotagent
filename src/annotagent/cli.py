@@ -29,7 +29,7 @@ from annotagent.linking import score as link_score
 from annotagent.resources import hgnc, mappings, ontology
 from annotagent.resources.inventory import load_resource_acronyms
 from annotagent.rules.abbreviations import adjudicate
-from annotagent.schema import json_schema_text
+from annotagent.schema import chunk_json_schema_text, json_schema_text
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +47,11 @@ def _hgnc_index(refresh: bool = False):
 
 
 def cmd_schema(args) -> None:
-    """Write the contract JSON schema."""
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json_schema_text())
-    logger.info("Wrote JSON schema to %s", out)
+    """Write the contract JSON schemas (Annotation output, Chunk input)."""
+    for path, text in ((Path(args.out), json_schema_text()), (Path(args.chunk_out), chunk_json_schema_text())):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        logger.info("Wrote JSON schema to %s", path)
 
 
 def cmd_corpus(args) -> None:
@@ -475,6 +475,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("schema", help=cmd_schema.__doc__)
     s.add_argument("--out", default=str(PROJECT_ROOT / "schemas" / "annotation.schema.json"))
+    s.add_argument("--chunk-out", default=str(PROJECT_ROOT / "schemas" / "chunk.schema.json"))
     s.set_defaults(func=cmd_schema)
 
     s = sub.add_parser("corpus", help=cmd_corpus.__doc__)
@@ -551,7 +552,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-scilite", action="store_true", help="Skip SciLite mention counts")
     s.set_defaults(func=cmd_audit_collisions)
 
-    s = sub.add_parser("blind-prep", help=cmd_blind_prep.__doc__)
     s = sub.add_parser("link-texts", help=cmd_link_texts.__doc__)
     s.add_argument("--corpora", nargs="+", default=["craft", "gp2_full"])
     s.set_defaults(func=cmd_link_texts)
@@ -560,6 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--corpora", nargs="+", default=["craft", "gp2_full"])
     s.set_defaults(func=cmd_detect_score)
 
+    s = sub.add_parser("blind-prep", help=cmd_blind_prep.__doc__)
     s.add_argument("--max-chars", type=int, default=40000)
     s.set_defaults(func=cmd_blind_prep)
 

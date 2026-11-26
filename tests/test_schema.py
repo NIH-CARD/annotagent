@@ -3,7 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from annotagent.paths import PROJECT_ROOT
-from annotagent.schema import CONTRACT_COLUMNS, Annotation, json_schema_text, validate_frame
+from annotagent.schema import CONTRACT_COLUMNS, Annotation, Chunk, chunk_json_schema_text, json_schema_text, validate_frame
 
 BASE = dict(paper_id="PMC123", span_text="GP2", entity_type="gene_protein", source="scilite")
 
@@ -42,3 +42,17 @@ def test_validate_frame_splits_valid_and_rejected():
 def test_committed_json_schema_is_current():
     committed = (PROJECT_ROOT / "schemas" / "annotation.schema.json").read_text()
     assert committed == json_schema_text(), "run `annotagent schema` to regenerate"
+
+
+def test_chunk_contract():
+    c = Chunk(doc_id="10.1038/s41531-025-01197-4", chunk_id="3", section="Data availability",
+              text="GP2 data are available on AMP PD.", char_start=1200, source="data-gatherer")
+    assert c.char_start == 1200
+    for bad in ({"text": ""}, {"chunk_id": ""}, {"char_start": -1}, {"extra": "x"}):
+        with pytest.raises(ValidationError):
+            Chunk(**{"doc_id": "PMC1", "chunk_id": "0", "text": "x", **bad})
+
+
+def test_committed_chunk_schema_is_current():
+    committed = (PROJECT_ROOT / "schemas" / "chunk.schema.json").read_text()
+    assert committed == chunk_json_schema_text(), "run `annotagent schema` to regenerate"

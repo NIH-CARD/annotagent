@@ -5,8 +5,12 @@ Conventions for working in this repo (mirrors the CARD Catalog).
 ## Scope
 - Phase 1 is the evaluation harness only. Do not add specialists, training code or
   orchestration until asked. No speculative abstractions beyond current needs.
-- annotagent must not depend on data-gatherer or the CARD Catalog. Catalog tables are
-  read-only inputs located via `--catalog-dir` / `CARD_CATALOG_DIR`; never write there.
+- annotagent and data-gatherer are independent: neither imports the other. Both are
+  composed by the CARD Catalog; coupling is only through the contracts in
+  `annotagent/schema.py` (`Chunk` in, `Annotation` out). Adapters between their formats
+  live in the composer, not here.
+- annotagent must not depend on the CARD Catalog. Catalog tables are read-only inputs
+  located via `--catalog-dir` / `CARD_CATALOG_DIR`; never write there.
 - Heavy ML deps (torch, transformers, peft, datasets) only in the `[train]` extra and never
   imported from base modules.
 - Code copied from data-gatherer (MIT) must cite the source file and commit hash in a

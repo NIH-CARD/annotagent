@@ -179,11 +179,23 @@ One row per (paper, span): `paper_id`, `section`, `span_text`, `char_start`,
 source's name for the id). Offsets are relative to the section text and are
 empty for SciLite, which reports only prefix/exact/postfix.
 
-## Dependency direction
+## Composition
 
-CARD Catalog → data-gatherer → annotagent (as `data-gatherer[annotagent]`).
-annotagent never imports data-gatherer or the catalog; it reads catalog tables
-as read-only files.
+annotagent and data-gatherer are independent peers; neither imports the other.
+The CARD Catalog imports both and composes them:
+
+```
+data-gatherer: fetch · parse · chunk ──► (catalog adapter) ──► Chunk
+annotagent:    route(Chunk) → type flags ──► dispatch by flag, configured in the catalog:
+                 dataset → data-gatherer's dataset extractor
+                 genes, diseases, resources, … → annotagent annotators
+               ──► Annotation (contract) ──► adjudication ──► catalog tables
+```
+
+The only coupling is the contracts in `annotagent/schema.py`: `Chunk` (input) and
+`Annotation` (output), with JSON schemas in `schemas/`. Adapters between
+data-gatherer's chunk dicts and `Chunk` live in the catalog. annotagent reads
+catalog tables only as read-only files.
 
 ## License
 
