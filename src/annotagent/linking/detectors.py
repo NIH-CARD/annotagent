@@ -10,6 +10,7 @@ IBM `zshot` + spaCy for OpenBioNER. Imports happen inside the run functions.
 """
 
 import logging
+import re
 
 import pandas as pd
 
@@ -111,7 +112,7 @@ def run_hunflair2(texts: dict[str, str], types: list[str], batch_size: int = 32,
 
 
 def run_openbioner(texts: dict[str, str], types: list[str], descriptions: dict[str, str], model_name: str,
-                   device: str, batch_size: int = 16, max_words: int = 200) -> pd.DataFrame:
+                   device: str, batch_size: int = 16, max_words: int = 60) -> pd.DataFrame:
     """Tag texts with OpenBioNER through IBM zshot, one entity per type described by `descriptions`.
 
     Args:
@@ -121,7 +122,8 @@ def run_openbioner(texts: dict[str, str], types: list[str], descriptions: dict[s
         model_name: Hugging Face model id (e.g. disi-unibo-nlp/openbioner-base-v2).
         device: "cuda" or "cpu".
         batch_size: Passages per spaCy pipe batch.
-        max_words: Passage size (the encoder reads at most 512 tokens).
+        max_words: Passage size. zshot left-truncates a passage to 512 tokens minus the longest description,
+            and its offset code can crash on truncated input, so passages are kept short.
 
     Returns:
         Detections (`DETECTION_COLUMNS`), document offsets; score is zshot's span score when present, else 1.
@@ -137,9 +139,25 @@ def run_openbioner(texts: dict[str, str], types: list[str], descriptions: dict[s
     nlp.add_pipe("zshot", config=PipelineConfig(linker=LinkerSMXM(model_name=model_name), entities=entities,
                                                 device=device), last=True)
     back = {v: k for k, v in names.items()}
-    items = _passages(texts, max_words)
+    # zshot splits words on " " only: map other whitespace to spaces (same length, offsets unchanged)
+    items = [(p, off, re.sub(r"\s", " ", c)) for p, off, c in _passages(texts, max_words)]
+    docs, failed = [], 0
+    for b in range(0, len(items), batch_size):
+        batch = [c for _, _, c in items[b:b + batch_size]]
+        try:
+            docs += list(nlp.pipe(batch, batch_size=batch_size))
+        except (KeyError, IndexError):
+            for c in batch:  # isolate the passage zshot can't handle
+                try:
+                    docs.append(nlp(c))
+                except (KeyError, IndexError):
+                    logger.warning("OpenBioNER: zshot failed on a passage, no spans for it: %r", c[:80])
+                    docs.append(None)
+                    failed += 1
     rows = []
-    for (p, off, chunk), doc in zip(items, nlp.pipe([c for _, _, c in items], batch_size=batch_size)):
+    for (p, off, chunk), doc in zip(items, docs):
+        if doc is None:
+            continue
         spans = getattr(doc._, "spans", None) or []
         found = [(s.start, s.end, s.label, getattr(s, "score", None)) for s in spans] or \
                 [(e.start_char, e.end_char, e.label_, None) for e in doc.ents]
@@ -149,5 +167,5 @@ def run_openbioner(texts: dict[str, str], types: list[str], descriptions: dict[s
                 rows.append({"paper_id": p, "char_start": off + start, "char_end": off + end,
                              "span_text": chunk[start:end], "label": label, "entity_type": ours,
                              "score": round(float(score), 4) if score is not None else 1.0})
-    logger.info("OpenBioNER: %d passages, %d spans", len(items), len(rows))
+    logger.info("OpenBioNER: %d passages (%d failed), %d spans", len(items), failed, len(rows))
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS)

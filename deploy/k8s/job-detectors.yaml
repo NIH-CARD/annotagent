@@ -38,13 +38,13 @@ spec:
               BASE="pandas pyyaml python-dotenv pydantic requests"
               declare -A PKGS=(
                 [hunflair2]="torch flair"
-                [openbioner]="torch zshot==0.0.11 spacy"
+                [openbioner]="torch zshot==0.0.11 spacy gliner transformers<5"
               )
               for d in hunflair2 openbioner; do
                 V=/workspace/venv-$d
                 if [ ! -x $V/bin/python ]; then
                   python -m venv $V
-                  $V/bin/pip install --quiet $BASE ${PKGS[$d]}
+                  $V/bin/pip install --quiet $BASE ${PKGS[$d]}  # zshot 0.0.11 needs transformers 4.x and imports gliner
                 fi
                 echo "=== $d $(date +%T)"
                 PYTHONPATH=/workspace/code/src $V/bin/python -m annotagent.cli link-gpu \
