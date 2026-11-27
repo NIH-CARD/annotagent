@@ -1,0 +1,116 @@
+# VANER2 (ZhuLab-Fudan/VANER2, MIT; weights droidlyx866/VANER2, Apache-2.0) on CRAFT + GP2 for the detector scorecard.
+# Needs Meta's Llama-3.1-8B-Instruct (gated): HF_TOKEN comes from the `annotagent-hf` secret, never from code.
+# Steps run in order; failures are logged and the job still finishes. Log: /workspace/vaner2.log on the PVC.
+# Render and submit with: deploy/k8s/submit.sh vaner2 [--apply]
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annotagent-vaner2
+  labels: {app: annotagent, stage: vaner2}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 259200
+  activeDeadlineSeconds: 21600
+  template:
+    metadata:
+      labels: {app: annotagent, stage: vaner2}
+    spec:
+      restartPolicy: Never
+      securityContext:  # cluster policy: GPU pods must not run as root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+      initContainers:
+        # 1. Write PubTator input (shared with AIONER's format)
+        - name: prep
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              exec >> /workspace/vaner2.log 2>&1; echo "=== vaner2_prep $(date +%T)"
+              PYTHONPATH=/workspace/code/src /workspace/venv-hunflair2/bin/python -m annotagent.cli link-gpu \
+                --config /workspace/code/configs/linking/vaner2_prep.yaml || echo "=== vaner2_prep FAILED"
+              exit 0
+          env: &env
+            - {name: HOME, value: /tmp}
+            - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources: {requests: {cpu: "1", memory: 4Gi}, limits: {cpu: "2", memory: 8Gi}}
+          volumeMounts: &mounts
+            - {name: work, mountPath: /workspace}
+        # 2. VANER2 itself (Python 3.10, torch 2.3.1 cu118, transformers 4.45, as its requirements.txt)
+        - name: vaner2
+          image: python:3.10-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              exec >> /workspace/vaner2.log 2>&1
+              V=/workspace/venv-vaner2; R=/workspace/vaner2/VANER2-main; D=/workspace/data/linking/vaner2
+              echo "=== vaner2 setup $(date +%T)"
+              if [ ! -x $V/bin/python ]; then
+                python -m venv $V && $V/bin/pip install --quiet torch==2.3.1 --index-url https://download.pytorch.org/whl/cu118 \
+                  && $V/bin/pip install --quiet transformers==4.45.0 peft==0.14.0 einops==0.8.1 "numpy<2" pandas tqdm \
+                  huggingface_hub || echo "=== vaner2 pip FAILED"
+              fi
+              mkdir -p /workspace/vaner2 && cd /workspace/vaner2
+              [ -f $R/run_VANER2_NER.py ] || $V/bin/python -c "
+              import urllib.request, zipfile
+              urllib.request.urlretrieve('https://github.com/ZhuLab-Fudan/VANER2/archive/refs/heads/main.zip', 'code.zip')
+              zipfile.ZipFile('code.zip').extractall('.')"
+              cd $R
+              $V/bin/python - <<'PY' || echo "=== vaner2 download FAILED"
+              import os, torch
+              from huggingface_hub import snapshot_download
+              snapshot_download("droidlyx866/VANER2", local_dir="finetuned_models")
+              base = torch.load("finetuned_models/VANER2/saved.pt", weights_only=True, map_location="cpu")["base_model_path"]
+              print("VANER2 base model path:", base)
+              if not os.path.exists(os.path.join(base, "config.json")):
+                  snapshot_download("meta-llama/Llama-3.1-8B-Instruct", local_dir=base, token=os.environ["HF_TOKEN"],
+                                    allow_patterns=["*.json", "*.safetensors", "tokenizer*"])
+              PY
+              rm -rf data/annotagent results/annotagent && ln -sfn $D/data/annotagent data/annotagent
+              echo "=== vaner2 run $(date +%T)"; t0=$(date +%s)
+              $V/bin/python run_VANER2_NER.py --model_names VANER2 --dataset_folder annotagent \
+                --use_score_threshold False 2>&1 | grep -vE "it/s\]|s/it\]" || echo "=== vaner2 run FAILED"
+              mkdir -p $D/results && rm -rf $D/results/annotagent && cp -r results/annotagent $D/results/ \
+                && echo $(( $(date +%s) - t0 )) > $D/results/annotagent/VANER2/predictions/seconds.txt
+              exit 0
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: annotagent-hf, key: HF_TOKEN}}
+          resources:
+            requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "16", memory: 96Gi, nvidia.com/gpu: 1}
+          volumeMounts: *mounts
+      containers:
+        # 3. VANER2 output -> detections
+        - name: collect
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              exec >> /workspace/vaner2.log 2>&1; echo "=== vaner2_collect $(date +%T)"
+              PYTHONPATH=/workspace/code/src /workspace/venv-hunflair2/bin/python -m annotagent.cli link-gpu \
+                --config /workspace/code/configs/linking/vaner2_collect.yaml || echo "=== vaner2_collect FAILED"
+              echo "=== done $(date +%T)"
+          env: *env
+          resources: {requests: {cpu: "1", memory: 4Gi}, limits: {cpu: "2", memory: 8Gi}}
+          volumeMounts: *mounts
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: annotagent-pvc}

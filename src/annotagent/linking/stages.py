@@ -259,5 +259,17 @@ def run_detectors(config: dict) -> None:
                     seconds = float(secs.read_text()) if secs.exists() else float("nan")
                     out = detectors.read_aioner_output(out_file, texts, types)
                     _write_detections(corpus, f"aioner-{mdir.name}", "default", out, seconds, texts, "cpu")
+            elif name == "vaner2" and det.get("step") == "prep":
+                detectors.write_aioner_input(texts, _ldir() / "vaner2" / "data" / "annotagent" / "test" /
+                                             f"{corpus}.pubtator", det.get("max_words", 200))
+            elif name == "vaner2" and det.get("step") == "collect":
+                pred = _ldir() / "vaner2" / "results" / "annotagent" / "VANER2" / "predictions" / f"{corpus}.pubtator"
+                if not pred.exists():
+                    logger.warning("VANER2: no output for %s", corpus)
+                    continue
+                secs = pred.parent / "seconds.txt"
+                seconds = float(secs.read_text()) if secs.exists() else float("nan")
+                _write_detections(corpus, "vaner2", "default", detectors.read_vaner2_output(pred, texts, types),
+                                  seconds, texts, "cuda")
             else:
                 raise ValueError(f"Unknown detector {name!r}")

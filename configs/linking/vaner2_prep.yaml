@@ -1,0 +1,5 @@
+# VANER2, step prep (deploy/k8s/job-vaner2.yaml): write PubTator input to linking/vaner2/data/annotagent/test/.
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: vaner2, step: prep, max_words: 200}

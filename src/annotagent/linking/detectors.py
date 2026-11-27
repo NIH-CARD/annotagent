@@ -270,3 +270,49 @@ def read_aioner_output(path, texts: dict[str, str], types: list[str]) -> pd.Data
                          "label": label, "entity_type": ours, "score": 1.0})
     logger.info("AIONER output %s: %d spans", path, len(rows))
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS)
+
+
+def vaner2_map(label: str) -> str | None:
+    """Map a VANER2 type-head name to our type (None if unmapped)."""
+    t = label.lower().replace("_", "").replace(" ", "")
+    for keys, ours in [(("cellline",), "cell_model"), (("celltype", "cell"), "cell_type"),
+                       (("gene", "protein"), "gene_protein"), (("chemical", "drug"), "chemical"),
+                       (("disease",), "disease"), (("species", "organism", "taxon"), "organism"),
+                       (("variant", "mutation", "dnamutation", "proteinmutation", "snp"), "variant")]:
+        if any(t.startswith(k) for k in keys):
+            return ours
+    return None
+
+
+def read_vaner2_output(path, texts: dict[str, str], types: list[str]) -> pd.DataFrame:
+    """Read VANER2 PubTator predictions (`doc, start, end, mention, type, linking, score`) into detections.
+
+    Input was written by `write_aioner_input` (empty title); VANER2 tags `"\\n" + passage`, so offsets are one past
+    the passage's.
+
+    Args:
+        path: VANER2 `predictions/<corpus>.pubtator` file (pathlib.Path).
+        texts: {paper_id: full text}, to restore span text.
+        types: Our entity types to keep.
+
+    Returns:
+        Detections (`DETECTION_COLUMNS`), with VANER2's score.
+    """
+    rows, unmapped = [], set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        f = line.split("\t")
+        if len(f) != 7:
+            continue
+        doc, start, end, _, label, _, score = f
+        paper, off = doc.rsplit("__", 1)
+        ours = vaner2_map(label)
+        if ours is None:
+            unmapped.add(label)
+        if ours in types and paper in texts:
+            s, e = int(off) + int(start) - 1, int(off) + int(end) - 1
+            rows.append({"paper_id": paper, "char_start": s, "char_end": e, "span_text": texts[paper][s:e],
+                         "label": label, "entity_type": ours, "score": round(float(score), 4)})
+    if unmapped:
+        logger.info("VANER2: unmapped types %s", sorted(unmapped))
+    logger.info("VANER2 output %s: %d spans", path, len(rows))
+    return pd.DataFrame(rows, columns=DETECTION_COLUMNS)

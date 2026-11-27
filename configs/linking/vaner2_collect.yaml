@@ -1,0 +1,5 @@
+# VANER2, step collect (deploy/k8s/job-vaner2.yaml): read linking/vaner2/results/ back into detections/<corpus>/vaner2__default.tsv.
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: vaner2, step: collect, max_words: 200}
