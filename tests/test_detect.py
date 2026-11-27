@@ -236,6 +236,7 @@ def test_vaner2_output_and_mapping(tmp_path):
 
     assert detectors.vaner2_map("CellLine") == "cell_model" and detectors.vaner2_map("Gene") == "gene_protein"
     assert detectors.vaner2_map("SNP") == "variant" and detectors.vaner2_map("Weird") is None
+    assert detectors.vaner2_map("Anatomy") == "anatomy" and detectors.vaner2_map("CellType") == "cell_type"
     texts = {"P1": "LRRK2 kinase in PD."}
     out = tmp_path / "craft.pubtator"
     out.write_text("P1__0|t|\nP1__0|a|LRRK2 kinase in PD.\nP1__0\t1\t6\tLRRK2\tGene\tNone\t0.93\n"

@@ -267,8 +267,12 @@ def run_detectors(config: dict) -> None:
                 if not pred.exists():
                     logger.warning("VANER2: no output for %s", corpus)
                     continue
+                # one VANER2 run tags every corpus: apportion its time by characters
                 secs = pred.parent / "seconds.txt"
-                seconds = float(secs.read_text()) if secs.exists() else float("nan")
+                total = sum(len(p.read_text(encoding="utf-8")) for c in config.get("corpora", ["craft", "gp2_full"])
+                            for p in (_ldir() / "texts" / c).glob("*.txt"))
+                share = sum(map(len, texts.values())) / total if total else 1.0
+                seconds = float(secs.read_text()) * share if secs.exists() else float("nan")
                 _write_detections(corpus, "vaner2", "default", detectors.read_vaner2_output(pred, texts, types),
                                   seconds, texts, "cuda")
             else:

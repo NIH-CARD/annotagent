@@ -278,7 +278,8 @@ def vaner2_map(label: str) -> str | None:
     for keys, ours in [(("cellline",), "cell_model"), (("celltype", "cell"), "cell_type"),
                        (("gene", "protein"), "gene_protein"), (("chemical", "drug"), "chemical"),
                        (("disease",), "disease"), (("species", "organism", "taxon"), "organism"),
-                       (("variant", "mutation", "dnamutation", "proteinmutation", "snp"), "variant")]:
+                       (("variant", "mutation", "dnamutation", "proteinmutation", "snp"), "variant"),
+                       (("anatomy", "anatomical"), "anatomy")]:
         if any(t.startswith(k) for k in keys):
             return ours
     return None
