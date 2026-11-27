@@ -239,7 +239,7 @@ def test_vaner2_output_and_mapping(tmp_path):
     texts = {"P1": "LRRK2 kinase in PD."}
     out = tmp_path / "craft.pubtator"
     out.write_text("P1__0|t|\nP1__0|a|LRRK2 kinase in PD.\nP1__0\t1\t6\tLRRK2\tGene\tNone\t0.93\n"
-                   "P1__0\t17\t19\tPD\tDisease\tNone\t0.81\n\n")
+                   "P1__0\t17\t19\tPD\tDisease\tNone\ttensor(0.81)\n\n")
     det = detectors.read_vaner2_output(out, texts, ["gene_protein", "disease"])
     assert det[["span_text", "entity_type", "score"]].values.tolist() == [["LRRK2", "gene_protein", 0.93],
                                                                            ["PD", "disease", 0.81]]

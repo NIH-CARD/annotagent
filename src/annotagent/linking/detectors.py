@@ -284,6 +284,12 @@ def vaner2_map(label: str) -> str | None:
     return None
 
 
+def _number(value: str) -> str:
+    """VANER2 writes scores as `tensor(0.7422)`: keep the number."""
+    m = re.search(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", value)
+    return m.group(0) if m else "nan"
+
+
 def read_vaner2_output(path, texts: dict[str, str], types: list[str]) -> pd.DataFrame:
     """Read VANER2 PubTator predictions (`doc, start, end, mention, type, linking, score`) into detections.
 
@@ -311,7 +317,7 @@ def read_vaner2_output(path, texts: dict[str, str], types: list[str]) -> pd.Data
         if ours in types and paper in texts:
             s, e = int(off) + int(start) - 1, int(off) + int(end) - 1
             rows.append({"paper_id": paper, "char_start": s, "char_end": e, "span_text": texts[paper][s:e],
-                         "label": label, "entity_type": ours, "score": round(float(score), 4)})
+                         "label": label, "entity_type": ours, "score": round(float(_number(score)), 4)})
     if unmapped:
         logger.info("VANER2: unmapped types %s", sorted(unmapped))
     logger.info("VANER2 output %s: %d spans", path, len(rows))

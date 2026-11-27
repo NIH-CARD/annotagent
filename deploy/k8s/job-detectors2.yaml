@@ -58,7 +58,7 @@ spec:
                   $S3/en_ner_jnlpba_md-0.5.4.tar.gz $S3/en_ner_craft_md-0.5.4.tar.gz "numpy==1.26.4" click \
                   || echo "=== venv-scispacy install FAILED"  # spaCy 3.7 / thinc 8.2 wheels need numpy 1.x
               fi
-              run scispacy scispacy
+              [ -f /workspace/data/linking/detections/gp2_full/scispacy-en_ner_craft_md__default.tsv ] || run scispacy scispacy
               run aioner_prep hunflair2
               exit 0
           env: &env
@@ -94,7 +94,10 @@ spec:
               fi
               # wheels only (Python 3.6 can't build current sdists); numpy pinned to TensorFlow 2.3's range
               if [ ! -f $L/.ok ]; then
-                rm -rf $L && pip install --quiet --user pip==21.3.1 && python -m pip install --quiet --only-binary=:all: \
+                # pip 20.2 can't resolve these; uid 1000 has no passwd entry, so --user installs are ignored:
+                # run pip 21.3.1 from its own folder instead
+                rm -rf $L $A/pip21 && pip install --quiet --target $A/pip21 pip==21.3.1 \
+                  && PYTHONPATH=$A/pip21 python -m pip install --quiet --only-binary=:all: \
                   --target $L torch==1.10.2 stanza==1.4.0 bioc==2.0.post4 tensorflow-addons==0.12.1 spacy==3.2.4 \
                   transformers==4.18.0 numpy==1.18.5 && touch $L/.ok || echo "=== aioner pip FAILED"
               fi
