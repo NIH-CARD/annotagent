@@ -1,0 +1,6 @@
+# AIONER, step 1: write PubTator input per corpus to linking/aioner/input/<corpus>/ (AIONER itself runs in its own
+# TensorFlow 2.3 container, deploy/k8s/job-detectors2.yaml).
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: aioner, step: prep, max_words: 200}

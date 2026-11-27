@@ -129,8 +129,10 @@ def run(config: dict) -> None:
 
 
 def _device() -> str:
-    import torch
-
+    try:
+        import torch
+    except ImportError:  # CPU-only detector environments (scispaCy, AIONER collect)
+        return "cpu"
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -215,7 +217,8 @@ def run_detectors(config: dict) -> None:
     """Run non-GLiNER detectors (`linking/detectors.py`) -> `detections/<corpus>/<model>__<config>.tsv`.
 
     Args:
-        config: stage config with corpora and a `detectors` list of {name, ...options}; names: hunflair2, openbioner.
+        config: stage config with corpora and a `detectors` list of {name, ...options}; names: hunflair2, openbioner, scispacy, aioner
+            (step prep: write PubTator input; step collect: read AIONER output).
     """
     from annotagent.eval.detect import SCORE_TYPES
     from annotagent.linking import detectors
@@ -238,5 +241,23 @@ def run_detectors(config: dict) -> None:
                     out = detectors.run_openbioner(texts, types, detectors.DESCRIPTIONS[variant], model, device,
                                                    det.get("batch_size", 16), det.get("max_words", 200))
                     _write_detections(corpus, model.split("/")[-1], variant, out, time.time() - t0, texts, device)
+            elif name == "scispacy":
+                for m in det.get("models", list(detectors.SCISPACY_TYPES)):
+                    t0 = time.time()
+                    out = detectors.run_scispacy(texts, types, m, det.get("batch_size", 32), det.get("max_words", 200))
+                    _write_detections(corpus, f"scispacy-{m}", "default", out, time.time() - t0, texts, device)
+            elif name == "aioner" and det.get("step") == "prep":
+                detectors.write_aioner_input(texts, _ldir() / "aioner" / "input" / corpus / f"{corpus}.txt",
+                                             det.get("max_words", 200))
+            elif name == "aioner" and det.get("step") == "collect":
+                for mdir in sorted((_ldir() / "aioner" / "output").glob("*")):
+                    out_file = mdir / corpus / f"{corpus}.txt"
+                    if not out_file.exists():
+                        logger.warning("AIONER %s: no output for %s", mdir.name, corpus)
+                        continue
+                    secs = mdir / corpus / "seconds.txt"
+                    seconds = float(secs.read_text()) if secs.exists() else float("nan")
+                    out = detectors.read_aioner_output(out_file, texts, types)
+                    _write_detections(corpus, f"aioner-{mdir.name}", "default", out, seconds, texts, "cpu")
             else:
                 raise ValueError(f"Unknown detector {name!r}")

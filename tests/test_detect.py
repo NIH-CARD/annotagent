@@ -202,3 +202,30 @@ def test_run_hunflair2_offsets_with_fake_flair(monkeypatch):
     det = detectors.run_hunflair2({"P1": TEXT}, ["gene_protein"], max_words=12)
     assert len(det) == TEXT.count("LRRK2") and set(det.entity_type) == {"gene_protein"}
     assert all(TEXT[s:e] == "LRRK2" for s, e in zip(det.char_start, det.char_end))
+
+
+def test_aioner_roundtrip_offsets(tmp_path):
+    from annotagent.linking import detectors
+
+    texts = {"P1": "LRRK2 kinase\nin Parkinson disease patients.", "P2": "GP2 cohort."}
+    inp = tmp_path / "in.txt"
+    assert detectors.write_aioner_input(texts, inp, max_words=200) == 2
+    head = inp.read_text().split("\n\n")[0].split("\n")
+    assert head[0] == "P1__0|t|" and "\n" not in head[1][len("P1__0|a|"):]
+    # AIONER tags " " + abstract, so offsets are shifted by one
+    out = tmp_path / "out.txt"
+    out.write_text("P1__0|t|\nP1__0|a|x\nP1__0\t1\t6\tLRRK2\tGene\nP1__0\t17\t34\tParkinson disease\tDisease\n"
+                   "P1__0\t1\t6\tLRRK2\tUnknown\n\n")
+    det = detectors.read_aioner_output(out, texts, ["gene_protein", "disease"])
+    assert det[["span_text", "entity_type"]].values.tolist() == [["LRRK2", "gene_protein"],
+                                                                  ["Parkinson disease", "disease"]]
+
+
+def test_scispacy_mappings_use_known_types():
+    from annotagent.eval.detect import SCORE_TYPES
+    from annotagent.linking import detectors
+
+    known = set(SCORE_TYPES["craft"]) | set(SCORE_TYPES["gp2_full"]) | {"go"}
+    for mapping in detectors.SCISPACY_TYPES.values():
+        assert set(mapping.values()) <= known
+    assert set(detectors.AIONER_TYPES.values()) <= known

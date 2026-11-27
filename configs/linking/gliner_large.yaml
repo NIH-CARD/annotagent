@@ -1,0 +1,8 @@
+# GLiNER-biomed large models for the detector scorecard (round 2); same wordings and scoring as gliner.yaml.
+stage: gliner
+models: [Ihor/gliner-biomed-large-v1.0, Ihor/gliner-biomed-bi-large-v1.0]
+wordings: [A, B, C]
+corpora: [craft, gp2_full]
+threshold: 0.1
+batch_size: 16
+max_words: 200

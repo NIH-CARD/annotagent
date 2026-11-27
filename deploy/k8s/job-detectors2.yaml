@@ -1,0 +1,132 @@
+# Detector scorecard, round 2 (reports/detection_scorecard.md): GLiNER-biomed large, scispaCy and AIONER on CRAFT + GP2.
+# Steps run in order as init containers; each step's failure is logged and the next step still runs, so the job
+# finishes unattended. Outputs land on the PVC under data/linking/detections/.
+# Render and submit with: deploy/k8s/submit.sh detectors2 [--apply]
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annotagent-detectors2
+  labels: {app: annotagent, stage: detectors2}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 259200
+  activeDeadlineSeconds: 28800
+  template:
+    metadata:
+      labels: {app: annotagent, stage: detectors2}
+    spec:
+      restartPolicy: Never
+      securityContext:  # cluster policy: GPU pods must not run as root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+      initContainers:
+        # 1. GPU and Python 3.12 detectors: GLiNER-biomed large, scispaCy; then write AIONER's PubTator input
+        - name: py-detectors
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              LOG=/workspace/detectors2.log; exec > >(tee -a $LOG) 2>&1
+              BASE="pandas pyyaml python-dotenv pydantic requests"
+              export PYTHONPATH=/workspace/code/src
+              run() { echo "=== $1 $(date +%T)"; /workspace/venv-$2/bin/python -m annotagent.cli link-gpu \
+                        --config /workspace/code/configs/linking/$1.yaml || echo "=== $1 FAILED"; }
+              if [ ! -x /workspace/venv-gliner/bin/python ]; then
+                python -m venv /workspace/venv-gliner
+                /workspace/venv-gliner/bin/pip install --quiet $BASE torch "transformers<5.23" gliner sentencepiece \
+                  tiktoken protobuf || echo "=== venv-gliner install FAILED"
+              fi
+              run gliner_large gliner
+              if [ ! -x /workspace/venv-scispacy/bin/python ]; then
+                python -m venv /workspace/venv-scispacy
+                S3=https://s3-us-west-2.amazonaws.com/ai2-s2-scispacy/releases/v0.5.4
+                /workspace/venv-scispacy/bin/pip install --quiet $BASE scispacy==0.5.5 \
+                  $S3/en_ner_bc5cdr_md-0.5.4.tar.gz $S3/en_ner_bionlp13cg_md-0.5.4.tar.gz \
+                  $S3/en_ner_jnlpba_md-0.5.4.tar.gz $S3/en_ner_craft_md-0.5.4.tar.gz || echo "=== venv-scispacy install FAILED"
+              fi
+              run scispacy scispacy
+              run aioner_prep hunflair2
+              exit 0
+          env: &env
+            - {name: HOME, value: /tmp}
+            - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources: &res
+            requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "16", memory: 96Gi, nvidia.com/gpu: 1}
+          volumeMounts: &mounts
+            - {name: work, mountPath: /workspace}
+        # 2. AIONER (ncbi/AIONER, MIT): TensorFlow 2.3 / Python 3.6, run on CPU (TF 2.3 predates A100/H100 support)
+        - name: aioner
+          image: tensorflow/tensorflow:2.3.0
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -uo pipefail
+              LOG=/workspace/detectors2.log; exec >> $LOG 2>&1
+              A=/workspace/aioner; L=$A/pylib; D=/workspace/data/linking/aioner
+              export PYTHONPATH=$L CUDA_VISIBLE_DEVICES="" STANZA_RESOURCES_DIR=$A/stanza
+              echo "=== aioner setup $(date +%T)"
+              if [ ! -f $A/AIONER-main/src/AIONER_Run.py ] || [ ! -d $A/AIONER-main/pretrained_models ]; then
+                mkdir -p $A && cd $A && python - <<'PY' || echo "=== aioner download FAILED"
+              import urllib.request, zipfile
+              urllib.request.urlretrieve("https://github.com/ncbi/AIONER/archive/refs/heads/main.zip", "code.zip")
+              zipfile.ZipFile("code.zip").extractall(".")
+              urllib.request.urlretrieve(
+                  "https://huggingface.co/lingbionlp/AIONER-0415/resolve/main/pretrained_models.zip", "models.zip")
+              zipfile.ZipFile("models.zip").extractall("AIONER-main")
+              PY
+              fi
+              [ -d $L ] || pip install --quiet --target $L stanza==1.4.0 bioc==2.0.post4 tensorflow-addons==0.12.1 \
+                spacy==3.2.4 transformers==4.18.0 || echo "=== aioner pip FAILED"
+              cd $A/AIONER-main/src
+              for m in Bioformer-softmax-AIONER PubmedBERT-CRF-AIONER; do
+                short=$(echo $m | cut -d- -f1 | tr A-Z a-z)
+                for c in craft gp2_full; do
+                  out=$D/output/$short/$c; mkdir -p $out; t0=$(date +%s)
+                  echo "=== aioner $short $c $(date +%T)"
+                  python AIONER_Run.py -i $D/input/$c/ -m ../pretrained_models/AIONER/$m.h5 \
+                    -v ../vocab/AIO_label.vocab -e ALL -o $out/ | tail -3 || echo "=== aioner $short $c FAILED"
+                  echo $(( $(date +%s) - t0 )) > $out/seconds.txt
+                done
+              done
+              exit 0
+          env: *env
+          resources: *res
+          volumeMounts: *mounts
+        # 3. AIONER output -> detections
+        - name: aioner-collect
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              LOG=/workspace/detectors2.log; exec >> $LOG 2>&1
+              echo "=== aioner_collect $(date +%T)"
+              PYTHONPATH=/workspace/code/src /workspace/venv-hunflair2/bin/python -m annotagent.cli link-gpu \
+                --config /workspace/code/configs/linking/aioner_collect.yaml || echo "=== aioner_collect FAILED"
+              exit 0
+          env: *env
+          resources: {requests: {cpu: "1", memory: 4Gi}, limits: {cpu: "2", memory: 8Gi}}
+          volumeMounts: *mounts
+      containers:
+        - name: done
+          image: python:3.12-slim
+          command: ["bash", "-c", "echo \"=== done $(date +%T)\" >> /workspace/detectors2.log; grep -E '^===' /workspace/detectors2.log"]
+          resources: {requests: {cpu: "100m", memory: 128Mi}}
+          volumeMounts: *mounts
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: annotagent-pvc}

@@ -169,3 +169,104 @@ def run_openbioner(texts: dict[str, str], types: list[str], descriptions: dict[s
                              "score": round(float(score), 4) if score is not None else 1.0})
     logger.info("OpenBioNER: %d passages (%d failed), %d spans", len(items), failed, len(rows))
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS)
+
+
+# scispaCy NER models: their labels -> our types ("go" = GO, any aspect)
+SCISPACY_TYPES: dict[str, dict[str, str]] = {
+    "en_ner_bc5cdr_md": {"CHEMICAL": "chemical", "DISEASE": "disease"},
+    "en_ner_bionlp13cg_md": {
+        "GENE_OR_GENE_PRODUCT": "gene_protein", "SIMPLE_CHEMICAL": "chemical", "AMINO_ACID": "chemical",
+        "CANCER": "disease", "PATHOLOGICAL_FORMATION": "disease", "CELL": "cell_type",
+        "CELLULAR_COMPONENT": "cellular_component", "ORGANISM": "organism", "ANATOMICAL_SYSTEM": "anatomy",
+        "DEVELOPING_ANATOMICAL_STRUCTURE": "anatomy", "IMMATERIAL_ANATOMICAL_ENTITY": "anatomy",
+        "MULTI-TISSUE_STRUCTURE": "anatomy", "ORGAN": "anatomy", "ORGANISM_SUBDIVISION": "anatomy",
+        "ORGANISM_SUBSTANCE": "anatomy", "TISSUE": "anatomy"},
+    "en_ner_jnlpba_md": {"PROTEIN": "gene_protein", "DNA": "gene_protein", "RNA": "gene_protein",
+                         "CELL_TYPE": "cell_type", "CELL_LINE": "cell_model"},
+    "en_ner_craft_md": {"GGP": "gene_protein", "SO": "sequence_feature", "TAXON": "organism", "CHEBI": "chemical",
+                        "GO": "go", "CL": "cell_type"},
+}
+
+# AIONER labels -> our types
+AIONER_TYPES = {"Gene": "gene_protein", "Chemical": "chemical", "Disease": "disease", "Species": "organism",
+                "Variant": "variant", "CellLine": "cell_model"}
+
+
+def run_scispacy(texts: dict[str, str], types: list[str], model_name: str, batch_size: int = 32,
+                 max_words: int = 200) -> pd.DataFrame:
+    """Tag texts with a scispaCy NER model, keeping spans of the requested types (and GO).
+
+    Args:
+        texts: {paper_id: full text}.
+        types: Our entity types to keep ("go" is always kept for models that tag GO).
+        model_name: Installed scispaCy model package (a `SCISPACY_TYPES` key).
+        batch_size: Passages per spaCy pipe batch.
+        max_words: Passage size.
+
+    Returns:
+        Detections (`DETECTION_COLUMNS`), document offsets; score is 1 (scispaCy gives none).
+    """
+    import spacy
+
+    mapping = SCISPACY_TYPES[model_name]
+    nlp = spacy.load(model_name)
+    items = _passages(texts, max_words)
+    rows = []
+    for (p, off, _), doc in zip(items, nlp.pipe([c for _, _, c in items], batch_size=batch_size)):
+        for e in doc.ents:
+            ours = mapping.get(e.label_)
+            if ours and (ours in types or ours == "go"):
+                rows.append({"paper_id": p, "char_start": off + e.start_char, "char_end": off + e.end_char,
+                             "span_text": e.text, "label": e.label_, "entity_type": ours, "score": 1.0})
+    logger.info("scispaCy %s: %d passages, %d spans", model_name, len(items), len(rows))
+    return pd.DataFrame(rows, columns=DETECTION_COLUMNS)
+
+
+def write_aioner_input(texts: dict[str, str], path, max_words: int = 200) -> int:
+    """Write texts as AIONER PubTator input: one sub-document `<paper>__<offset>` per passage, empty title.
+
+    Whitespace is mapped to spaces (same length), so passage offsets stay valid.
+
+    Args:
+        texts: {paper_id: full text}.
+        path: Output file (pathlib.Path).
+        max_words: Passage size.
+
+    Returns:
+        Number of sub-documents written.
+    """
+    docs = [f"{p}__{off}|t|\n{p}__{off}|a|{re.sub(r'\s', ' ', c)}" for p, off, c in _passages(texts, max_words)
+            if c.strip()]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n\n".join(docs) + "\n", encoding="utf-8")
+    logger.info("AIONER input: %d sub-documents -> %s", len(docs), path)
+    return len(docs)
+
+
+def read_aioner_output(path, texts: dict[str, str], types: list[str]) -> pd.DataFrame:
+    """Read AIONER PubTator output back into detections with document offsets.
+
+    AIONER tags `title + " " + abstract`; the title is empty, so its offsets are one past the passage's.
+
+    Args:
+        path: AIONER output file (pathlib.Path).
+        texts: {paper_id: full text}, to restore span text.
+        types: Our entity types to keep.
+
+    Returns:
+        Detections (`DETECTION_COLUMNS`); score is 1 (AIONER gives none).
+    """
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        f = line.split("\t")
+        if len(f) != 5:
+            continue
+        doc, start, end, _, label = f
+        paper, off = doc.rsplit("__", 1)
+        ours = AIONER_TYPES.get(label)
+        if ours in types and paper in texts:
+            s, e = int(off) + int(start) - 1, int(off) + int(end) - 1
+            rows.append({"paper_id": paper, "char_start": s, "char_end": e, "span_text": texts[paper][s:e],
+                         "label": label, "entity_type": ours, "score": 1.0})
+    logger.info("AIONER output %s: %d spans", path, len(rows))
+    return pd.DataFrame(rows, columns=DETECTION_COLUMNS)

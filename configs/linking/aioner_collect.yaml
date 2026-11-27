@@ -1,0 +1,5 @@
+# AIONER, step 3: read linking/aioner/output/<model>/<corpus>/ back into detections/<corpus>/aioner-<model>__default.tsv.
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: aioner, step: collect}
