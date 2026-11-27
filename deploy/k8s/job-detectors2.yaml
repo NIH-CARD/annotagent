@@ -48,13 +48,15 @@ spec:
                 /workspace/venv-gliner/bin/pip install --quiet $BASE torch "transformers<5.23" gliner sentencepiece \
                   tiktoken protobuf || echo "=== venv-gliner install FAILED"
               fi
-              run gliner_large gliner
-              if [ ! -x /workspace/venv-scispacy/bin/python ]; then
-                python -m venv /workspace/venv-scispacy
+              # skip steps whose outputs exist (reruns after a partial failure)
+              [ -f /workspace/data/linking/detections/gp2_full/gliner-biomed-bi-large-v1.0__C.tsv ] || run gliner_large gliner
+              if ! /workspace/venv-scispacy/bin/python -c "import spacy" 2>/dev/null; then
+                rm -rf /workspace/venv-scispacy && python -m venv /workspace/venv-scispacy
                 S3=https://s3-us-west-2.amazonaws.com/ai2-s2-scispacy/releases/v0.5.4
                 /workspace/venv-scispacy/bin/pip install --quiet $BASE scispacy==0.5.5 \
                   $S3/en_ner_bc5cdr_md-0.5.4.tar.gz $S3/en_ner_bionlp13cg_md-0.5.4.tar.gz \
-                  $S3/en_ner_jnlpba_md-0.5.4.tar.gz $S3/en_ner_craft_md-0.5.4.tar.gz || echo "=== venv-scispacy install FAILED"
+                  $S3/en_ner_jnlpba_md-0.5.4.tar.gz $S3/en_ner_craft_md-0.5.4.tar.gz "numpy==1.26.4" click \
+                  || echo "=== venv-scispacy install FAILED"  # spaCy 3.7 / thinc 8.2 wheels need numpy 1.x
               fi
               run scispacy scispacy
               run aioner_prep hunflair2
@@ -90,8 +92,12 @@ spec:
               zipfile.ZipFile("models.zip").extractall("AIONER-main")
               PY
               fi
-              [ -d $L ] || pip install --quiet --target $L stanza==1.4.0 bioc==2.0.post4 tensorflow-addons==0.12.1 \
-                spacy==3.2.4 transformers==4.18.0 || echo "=== aioner pip FAILED"
+              # wheels only (Python 3.6 can't build current sdists); numpy pinned to TensorFlow 2.3's range
+              if [ ! -f $L/.ok ]; then
+                rm -rf $L && pip install --quiet --user pip==21.3.1 && python -m pip install --quiet --only-binary=:all: \
+                  --target $L torch==1.10.2 stanza==1.4.0 bioc==2.0.post4 tensorflow-addons==0.12.1 spacy==3.2.4 \
+                  transformers==4.18.0 numpy==1.18.5 && touch $L/.ok || echo "=== aioner pip FAILED"
+              fi
               cd $A/AIONER-main/src
               for m in Bioformer-softmax-AIONER PubmedBERT-CRF-AIONER; do
                 short=$(echo $m | cut -d- -f1 | tr A-Z a-z)

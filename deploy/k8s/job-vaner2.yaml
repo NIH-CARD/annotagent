@@ -59,10 +59,11 @@ spec:
               exec >> /workspace/vaner2.log 2>&1
               V=/workspace/venv-vaner2; R=/workspace/vaner2/VANER2-main; D=/workspace/data/linking/vaner2
               echo "=== vaner2 setup $(date +%T)"
-              if [ ! -x $V/bin/python ]; then
-                python -m venv $V && $V/bin/pip install --quiet torch==2.3.1 --index-url https://download.pytorch.org/whl/cu118 \
-                  && $V/bin/pip install --quiet transformers==4.45.0 peft==0.14.0 einops==0.8.1 "numpy<2" pandas tqdm \
-                  huggingface_hub || echo "=== vaner2 pip FAILED"
+              # torch 2.3.1 from PyPI (CUDA 12.1 build; VANER2 pins cu118, both run on A100/H100)
+              if [ ! -f $V/.ok ]; then
+                rm -rf $V && python -m venv $V && $V/bin/pip install --quiet torch==2.3.1 transformers==4.45.0 \
+                  peft==0.14.0 einops==0.8.1 "numpy<2" pandas tqdm huggingface_hub && touch $V/.ok \
+                  || echo "=== vaner2 pip FAILED"
               fi
               mkdir -p /workspace/vaner2 && cd /workspace/vaner2
               [ -f $R/run_VANER2_NER.py ] || $V/bin/python -c "
