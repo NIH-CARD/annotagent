@@ -92,26 +92,29 @@ spec:
               zipfile.ZipFile("models.zip").extractall("AIONER-main")
               PY
               fi
-              # wheels only (Python 3.6 can't build current sdists); numpy pinned to TensorFlow 2.3's range
+              # wheels only (Python 3.6 can't build current sdists), except contextvars (pure Python, no wheel);
+              # numpy pinned to TensorFlow 2.3's range
               if [ ! -f $L/.ok ]; then
                 # pip 20.2 can't resolve these; uid 1000 has no passwd entry, so --user installs are ignored:
                 # run pip 21.3.1 from its own folder instead
                 rm -rf $L $A/pip21 && pip install --quiet --target $A/pip21 pip==21.3.1 \
-                  && PYTHONPATH=$A/pip21 python -m pip install --quiet --only-binary=:all: \
+                  && PYTHONPATH=$A/pip21 python -m pip install --quiet --only-binary=:all: --no-binary=contextvars \
                   --target $L torch==1.10.2 stanza==1.4.0 bioc==2.0.post4 tensorflow-addons==0.12.1 spacy==3.2.4 \
                   transformers==4.18.0 numpy==1.18.5 && touch $L/.ok || echo "=== aioner pip FAILED"
               fi
               cd $A/AIONER-main/src
-              for m in Bioformer-softmax-AIONER PubmedBERT-CRF-AIONER; do
-                short=$(echo $m | cut -d- -f1 | tr A-Z a-z)
+              # the two models run in parallel (CPU, ~1 s per passage each); corpora in sequence within a model
+              tag() {
+                short=$(echo $1 | cut -d- -f1 | tr A-Z a-z)
                 for c in craft gp2_full; do
                   out=$D/output/$short/$c; mkdir -p $out; t0=$(date +%s)
                   echo "=== aioner $short $c $(date +%T)"
-                  python AIONER_Run.py -i $D/input/$c/ -m ../pretrained_models/AIONER/$m.h5 \
-                    -v ../vocab/AIO_label.vocab -e ALL -o $out/ | tail -3 || echo "=== aioner $short $c FAILED"
+                  python AIONER_Run.py -i $D/input/$c/ -m ../pretrained_models/AIONER/$1.h5 \
+                    -v ../vocab/AIO_label.vocab -e ALL -o $out/ > $out/run.log 2>&1 || echo "=== aioner $short $c FAILED"
                   echo $(( $(date +%s) - t0 )) > $out/seconds.txt
                 done
-              done
+              }
+              tag Bioformer-softmax-AIONER & tag PubmedBERT-CRF-AIONER & wait
               exit 0
           env: *env
           resources: *res
