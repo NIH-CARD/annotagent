@@ -1,0 +1,67 @@
+# Detector scorecard run (reports/detection_eval_spec.md): HunFlair2 and OpenBioNER on CRAFT + GP2.
+# Each detector gets its own venv on the PVC (their transformers pins differ); reruns skip the installs.
+# Render and submit with: deploy/k8s/submit.sh detectors [--apply]
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: annotagent-detectors
+  labels: {app: annotagent, stage: detectors}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: annotagent, stage: detectors}
+    spec:
+      restartPolicy: Never
+      securityContext:  # cluster policy: GPU pods must not run as root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.product
+                    operator: In
+                    values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+      containers:
+        - name: detectors
+          image: python:3.12-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              BASE="pandas pyyaml python-dotenv pydantic requests"
+              declare -A PKGS=(
+                [hunflair2]="torch flair"
+                [openbioner]="torch zshot==0.0.11 spacy"
+              )
+              for d in hunflair2 openbioner; do
+                V=/workspace/venv-$d
+                if [ ! -x $V/bin/python ]; then
+                  python -m venv $V
+                  $V/bin/pip install --quiet $BASE ${PKGS[$d]}
+                fi
+                echo "=== $d $(date +%T)"
+                PYTHONPATH=/workspace/code/src $V/bin/python -m annotagent.cli link-gpu \
+                  --config /workspace/code/configs/linking/$d.yaml || echo "=== $d FAILED"
+              done
+              echo "=== done $(date +%T)"
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+            - {name: HF_HOME, value: /workspace/hf}
+            - {name: FLAIR_CACHE_ROOT, value: /workspace/hf/flair}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+          resources:
+            requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "16", memory: 96Gi, nvidia.com/gpu: 1}
+          volumeMounts:
+            - {name: work, mountPath: /workspace}
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: annotagent-pvc}

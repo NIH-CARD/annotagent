@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Render the linking Job for one stage and print it (default) or apply it (--apply).
-# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|encoders> [--apply] [--corpora C1 C2 ...]
-#   encoders = GLiNER then KRISSBERT in one job (job-encoder.yaml); --corpora applies to LLM stages only
+# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|encoders|detectors> [--apply] [--corpora C1 C2 ...]
+#   encoders = GLiNER then KRISSBERT in one job (job-encoder.yaml); detectors = HunFlair2 + OpenBioNER
+#   (job-detectors.yaml); --corpora applies to LLM stages only
 set -euo pipefail
-stage="${1:?stage: gen | sapbert | rerank | encoders}"
-case "$stage" in gen|sapbert|rerank|encoders) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
+stage="${1:?stage: gen | sapbert | rerank | encoders | detectors}"
+case "$stage" in gen|sapbert|rerank|encoders|detectors) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
 shift
 apply=0; extra=""
 while [[ $# -gt 0 ]]; do
@@ -14,7 +15,9 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument $1" >&2; exit 1;;
   esac
 done
-if [[ $stage == encoders ]]; then
+if [[ $stage == detectors ]]; then
+  manifest="$(cat "$(dirname "$0")/job-detectors.yaml")"
+elif [[ $stage == encoders ]]; then
   manifest="$(sed -e "s/STAGES/gliner krissbert/" "$(dirname "$0")/job-encoder.yaml")"
 else
   manifest="$(sed -e "s/STAGE/${stage}/g" -e "s/LINKARGS/${extra}/" "$(dirname "$0")/job-linking.yaml")"

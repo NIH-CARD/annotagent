@@ -17,7 +17,9 @@ Config keys: stage, model, corpora (list), and optional stage parameters
 Paths come from `ANNOTAGENT_DATA_DIR`, so the same config runs locally or in a pod.
 """
 
+import json
 import logging
+import time
 
 import numpy as np
 import pandas as pd
@@ -118,6 +120,8 @@ def run(config: dict) -> None:
             write_tsv(preds, _ldir() / "predictions" / corpus / "llm_rerank.tsv")
     elif stage == "gliner":
         run_gliner(config)
+    elif stage == "detectors":
+        run_detectors(config)
     elif stage == "krissbert":
         run_krissbert(config)
     else:
@@ -149,9 +153,10 @@ def run_gliner(config: dict) -> None:
             logger.info("GLiNER %s on %s: %d texts", name, corpus, len(texts))
             for wording in config.get("wordings", list(gliner.WORDINGS)):
                 labels = gliner.label_map(wording, gliner.CORPUS_TYPES[corpus])
+                t0 = time.time()
                 det = gliner.detect(model, texts, labels, config.get("threshold", 0.1),
                                     config.get("batch_size", 16), config.get("max_words", 200))
-                write_tsv(det, _ldir() / "detections" / corpus / f"{name.split('/')[-1]}__{wording}.tsv")
+                _write_detections(corpus, name.split("/")[-1], wording, det, time.time() - t0, texts, device)
         del model
 
 
@@ -194,3 +199,44 @@ def run_krissbert(config: dict) -> None:
         both_vecs = np.concatenate([name_vecs, craft_vecs[keep]])
         write_tsv(krissbert.rerank(task, cands, mvecs, both_curies, both_vecs, "krissbert_names_craft", k),
                   out / "krissbert_names_craft.tsv")
+
+
+def _write_detections(corpus: str, model: str, config_name: str, det: pd.DataFrame, seconds: float,
+                      texts: dict[str, str], device: str) -> None:
+    """Write `detections/<corpus>/<model>__<config>.tsv` and a `.meta.json` sidecar with runtime (for throughput)."""
+    out = _ldir() / "detections" / corpus / f"{model}__{config_name}.tsv"
+    write_tsv(det, out)
+    meta = {"model": model, "config": config_name, "seconds": round(seconds, 1), "n_papers": len(texts),
+            "n_chars": sum(map(len, texts.values())), "device": device, "n_spans": len(det)}
+    out.with_suffix(".meta.json").write_text(json.dumps(meta, indent=2))
+
+
+def run_detectors(config: dict) -> None:
+    """Run non-GLiNER detectors (`linking/detectors.py`) -> `detections/<corpus>/<model>__<config>.tsv`.
+
+    Args:
+        config: stage config with corpora and a `detectors` list of {name, ...options}; names: hunflair2, openbioner.
+    """
+    from annotagent.eval.detect import SCORE_TYPES
+    from annotagent.linking import detectors
+
+    device = _device()
+    for corpus in config.get("corpora", ["craft", "gp2_full"]):
+        tdir = _ldir() / "texts" / corpus
+        texts = {p.stem: p.read_text(encoding="utf-8") for p in sorted(tdir.glob("*.txt"))}
+        types = SCORE_TYPES[corpus]
+        for det in config["detectors"]:
+            name = det["name"]
+            if name == "hunflair2":
+                t0 = time.time()
+                out = detectors.run_hunflair2(texts, types, det.get("batch_size", 32), det.get("max_words", 200))
+                _write_detections(corpus, "hunflair2", "default", out, time.time() - t0, texts, device)
+            elif name == "openbioner":
+                model = det.get("model", "disi-unibo-nlp/openbioner-base-v2")
+                for variant in det.get("descriptions", list(detectors.DESCRIPTIONS)):
+                    t0 = time.time()
+                    out = detectors.run_openbioner(texts, types, detectors.DESCRIPTIONS[variant], model, device,
+                                                   det.get("batch_size", 16), det.get("max_words", 200))
+                    _write_detections(corpus, model.split("/")[-1], variant, out, time.time() - t0, texts, device)
+            else:
+                raise ValueError(f"Unknown detector {name!r}")

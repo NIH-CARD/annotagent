@@ -133,3 +133,72 @@ def test_stage_dispatch_without_model_key(monkeypatch):
     stages.run({"stage": "gliner", "models": ["m"]})  # GLiNER configs list `models`, no `model`
     stages.run({"stage": "krissbert", "model": "k"})
     assert seen == ["gliner", "krissbert"]
+
+
+def test_macro_counts_missing_types_as_zero():
+    s = pd.DataFrame([{"entity_type": "disease", "span_p": 1.0, "span_r": 0.5, "span_f1": 2 / 3}])
+    m = detect.macro(s, ["disease", "chemical"])
+    assert m["entity_type"] == "MACRO" and m["span_r"] == 0.25 and m["span_f1"] == 1 / 3
+
+
+def test_span_and_item_gain_over_tools():
+    gold = _spans([("P1", 0, 5, "disease"), ("P1", 10, 15, "disease"), ("P1", 20, 25, "disease")])
+    tools = _spans([("P1", 0, 5, "disease")])
+    det = _spans([("P1", 1, 4, "disease"), ("P1", 10, 15, "disease"), ("P1", 40, 45, "disease")])
+    g = detect.span_gain(gold, tools, det, ["disease"]).iloc[0]
+    assert g.tools_r == 1 / 3 and g.union_r == 2 / 3 and abs(g.gain - 1 / 3) < 1e-9
+    assert g.n_added == 2 and g.added_p == 0.5          # (10,15) is right, (40,45) is not; (1,4) is not "added"
+    items = lambda rows: pd.DataFrame(rows, columns=["paper_id", "span_norm", "entity_type"])  # noqa: E731
+    gi = detect.item_gain(items([("P1", "pd", "disease"), ("P1", "eopd", "disease")]),
+                          items([("P1", "pd", "disease")]),
+                          items([("P1", "pd", "disease"), ("P1", "eopd", "disease"), ("P1", "x", "disease")]),
+                          ["disease"]).iloc[0]
+    assert gi.tools_r == 0.5 and gi.union_r == 1.0 and gi.n_added == 2 and gi.added_p == 0.5
+
+
+def test_detector_descriptions_and_hunflair_mapping():
+    from annotagent.linking import detectors
+    for variant in detectors.DESCRIPTIONS.values():
+        for corpus_types in detect.SCORE_TYPES.values():
+            assert set(corpus_types) <= set(variant)
+    assert detectors.hunflair2_map("Gene") == "gene_protein" and detectors.hunflair2_map("CellLine") == "cell_model"
+    assert detectors.hunflair2_map("Species") == "organism" and detectors.hunflair2_map("Weird") is None
+
+
+def test_run_hunflair2_offsets_with_fake_flair(monkeypatch):
+    import sys
+    import types as pytypes
+    from annotagent.linking import detectors
+
+    class Label:
+        def __init__(self, v):
+            self.value, self.score = v, 0.9
+
+    class Span:
+        def __init__(self, text, start, tag):
+            self.text, self.start_position, self.end_position, self._l = text, start, start + len(text), Label(tag)
+
+        def get_label(self):
+            return self._l
+
+    class Sentence:
+        def __init__(self, text):
+            self.text = text
+
+        def get_spans(self):
+            i = self.text.find("LRRK2")
+            return [Span("LRRK2", i, "Gene"), Span("Foo", 0, "Weird")] if i >= 0 else []
+
+    class Tagger:
+        def predict(self, sentences, mini_batch_size):
+            pass
+
+    flair = pytypes.ModuleType("flair")
+    data, nn = pytypes.ModuleType("flair.data"), pytypes.ModuleType("flair.nn")
+    data.Sentence, nn.Classifier = Sentence, type("C", (), {"load": staticmethod(lambda name: Tagger())})
+    monkeypatch.setitem(sys.modules, "flair", flair)
+    monkeypatch.setitem(sys.modules, "flair.data", data)
+    monkeypatch.setitem(sys.modules, "flair.nn", nn)
+    det = detectors.run_hunflair2({"P1": TEXT}, ["gene_protein"], max_words=12)
+    assert len(det) == TEXT.count("LRRK2") and set(det.entity_type) == {"gene_protein"}
+    assert all(TEXT[s:e] == "LRRK2" for s, e in zip(det.char_start, det.char_end))

@@ -1,0 +1,5 @@
+# HunFlair2 (flair) detection for the detector scorecard (reports/detection_eval_spec.md).
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: hunflair2, batch_size: 32, max_words: 200}

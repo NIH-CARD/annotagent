@@ -398,70 +398,112 @@ def _tool_spans_craft(types: list[str]) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def _test_rows(corpus: str, score, preds: pd.DataFrame, test_p: set[str], gold_df: pd.DataFrame) -> pd.DataFrame:
-    """Per-type test scores, an ALL row (micro, our types only) and, on CRAFT, a GO-any-aspect row."""
-    s = score(preds[preds["entity_type"] != "go"], test_p).drop(columns="f1")
-    rows = [s, pd.DataFrame([detect.micro(s)])]
-    if corpus == "craft":
-        g, p = gold_df[gold_df["paper_id"].isin(test_p)], preds[preds["paper_id"].isin(test_p)]
-        rows.append(detect.span_scores(detect.with_go(g), detect.with_go(p), ["go"]))
-    return pd.concat(rows, ignore_index=True).assign(corpus=corpus)
+def _gp2_tool_preds(papers: set[str]) -> pd.DataFrame:
+    """SciLite/PubTator3 GP2 annotations as (source, paper_id, span_text, entity_type) rows, any review verdict."""
+    r = read_tsv(data_dir() / "review" / "gp2" / "annotation_review.tsv")
+    r = r[r["paper_id"].isin(papers)]
+    return r[["source", "paper_id", "span_text", "entity_type"]]
+
+
+def _run_seconds(corpus: str, model: str, configs: set[str]) -> tuple[float, int]:
+    """Total runtime and paper count of a detector's runs, from their .meta.json sidecars (0, 0 if absent)."""
+    secs, papers = 0.0, 0
+    for c in configs:
+        meta = _linking_dir() / "detections" / corpus / f"{model}__{c}.meta.json"
+        if meta.exists():
+            m = json.loads(meta.read_text())
+            secs, papers = secs + float(m.get("seconds", 0)), max(papers, int(m.get("n_papers", 0)))
+    return secs, papers
 
 
 def cmd_detect_score(args) -> None:
-    """Choose GLiNER label wording/threshold per type on dev data, then score detectors on test data."""
-    scores, selections = [], []
+    """Score detectors and the tools on test data (dev-chosen configs), per reports/detection_eval_spec.md."""
+    detail, summary, selections = [], [], []
     for corpus in args.corpora:
-        types = link_gliner.CORPUS_TYPES[corpus]
+        types, mtypes = detect.SCORE_TYPES[corpus], detect.MACRO_TYPES[corpus]
         runs = {}
         for path in sorted((_linking_dir() / "detections" / corpus).glob("*__*.tsv")):
-            model, wording = path.stem.rsplit("__", 1)
-            runs[(model, wording)] = read_tsv(path)
+            model, config = path.stem.rsplit("__", 1)
+            runs[(model, config)] = read_tsv(path)
         if corpus == "craft":
             split = dict(zip(*[read_tsv(_corpus_dir("craft") / "manifest.tsv")[c] for c in ("paper_id", "split")]))
-            gold_df = read_tsv(_corpus_dir("craft") / "gold.tsv")
-            gold_df = gold_df[gold_df["entity_type"].isin(types)]
+            gold_all = read_tsv(_corpus_dir("craft") / "gold.tsv")
+            gold_all = gold_all[gold_all["entity_type"].isin(types)]
             dev_p = {p for p, s in split.items() if s == "dev"}
             test_p = {p for p, s in split.items() if s == "test"}
-
-            def score(preds, papers):
-                return detect.span_scores(gold_df[gold_df["paper_id"].isin(papers)],
-                                          preds[preds["paper_id"].isin(papers)], types).assign(f1=lambda d: d.span_f1)
+            tools = _tool_spans_craft(types)
         else:
-            gold_df = read_tsv(_blind_dir() / "gold_recall.tsv")
-            papers = sorted(set(gold_df["paper_id"]))
+            gold_all = read_tsv(_blind_dir() / "gold_recall.tsv")
+            gold_all = gold_all[gold_all["entity_type"].isin(types)]
+            papers = sorted(set(read_tsv(_blind_dir() / "gold_recall.tsv")["paper_id"]))
             dev_p = detect.gp2_dev_papers(papers)
             test_p = set(papers) - dev_p
+            tools = _gp2_tool_preds(set(papers))
+            tools = tools[tools["entity_type"].isin(types)]
 
-            def score(preds, papers):
-                items = detect.to_items(preds[preds["paper_id"].isin(papers)])
-                return detect.item_scores(gold_df[gold_df["paper_id"].isin(papers)], items,
-                                          types).assign(f1=lambda d: d.item_f1)
-        logger.info("%s: %d GLiNER runs; %d dev and %d test papers", corpus, len(runs), len(dev_p), len(test_p))
+        def score(preds, papers, with_go=False):
+            g, p = gold_all[gold_all["paper_id"].isin(papers)], preds[preds["paper_id"].isin(papers)]
+            ts = types
+            if with_go:
+                g, p, ts = detect.with_go(g), detect.with_go(p), ["go"]
+            if corpus == "craft":
+                return detect.span_scores(g, p, ts).assign(f1=lambda d: d.span_f1)
+            return detect.item_scores(g, detect.to_items(p), ts).assign(f1=lambda d: d.item_f1)
+
+        def gain(preds):
+            g, p = gold_all[gold_all["paper_id"].isin(test_p)], preds[preds["paper_id"].isin(test_p)]
+            tl = tools[tools["paper_id"].isin(test_p)].drop(columns="source")
+            g, p, tl = detect.with_go(g), detect.with_go(p), detect.with_go(tl)
+            if corpus == "craft":
+                return detect.span_gain(g, tl, p, types + ["go"])
+            return detect.item_gain(g, detect.to_items(tl), detect.to_items(p), types + ["go"])
+
+        methods = {}
         if runs:
             sel = detect.select(detect.sweep(runs, lambda p: score(p, dev_p), types))
             selections.append(sel.assign(corpus=corpus))
             for model in sorted({m for m, _ in runs}):
                 for config in ("per_type", "single"):
-                    scores.append(_test_rows(corpus, score, detect.apply(runs, sel, model, config), test_p, gold_df)
-                                  .assign(method=f"gliner {model} ({config})"))
-        if corpus == "craft":
-            tools = _tool_spans_craft(types)
-            for name, g in tools.groupby("source"):
-                scores.append(_test_rows(corpus, score, g.drop(columns="source"), test_p, gold_df).assign(method=name))
-        else:
-            g = gold_df[gold_df["paper_id"].isin(test_p)]
-            for name in ("scilite", "pubtator3", "tools_any"):
-                rows = [{"entity_type": t, "n_gold": int((g.entity_type == t).sum()),
-                         "item_r": (g[g.entity_type == t][name] == "True").mean(),
-                         "overlap_r": (g[g.entity_type == t][f"{name}_overlap"] == "True").mean()} for t in types]
-                rows.append({"entity_type": "ALL", "n_gold": len(g), "item_r": (g[name] == "True").mean(),
-                             "overlap_r": (g[f"{name}_overlap"] == "True").mean()})
-                scores.append(pd.DataFrame(rows).assign(corpus=corpus, method=name))
+                    used = set(sel[(sel.model == model) & (sel.config == config)].wording)
+                    methods[f"{model} ({config})"] = (detect.apply(runs, sel, model, config), model, used)
+        for name, g in tools.groupby("source"):
+            methods[name] = (g.drop(columns="source"), None, set())
+        methods["scilite+pubtator3"] = (tools.drop(columns="source"), None, set())
+        logger.info("%s: %d detector runs, %d methods; %d dev / %d test papers",
+                    corpus, len(runs), len(methods), len(dev_p), len(test_p))
+
+        for name, (preds, model, used) in methods.items():
+            per = pd.concat([score(preds, test_p).drop(columns="f1"), score(preds, test_p, with_go=True).drop(columns="f1")],
+                            ignore_index=True)
+            rows = pd.concat([per, pd.DataFrame([detect.micro(per[per.entity_type != "go"]),
+                                                 detect.macro(per, mtypes)])], ignore_index=True)
+            is_tool = model is None
+            if not is_tool:
+                rows = rows.merge(gain(preds), on="entity_type", how="left")
+                gt = rows.set_index("entity_type")
+                rows.loc[rows.entity_type == "MACRO", "gain"] = sum(float(gt.at[t, "gain"]) for t in mtypes) / len(mtypes)
+            detail.append(rows.assign(corpus=corpus, method=name))
+            kind = "span" if corpus == "craft" else "item"
+            m = rows.set_index("entity_type")
+            covered = [t for t in mtypes if t in m.index and float(m.at[t, "n_pred"] if "n_pred" in m else 0) > 0]
+            secs, n_p = _run_seconds(corpus, model, used) if model else (0.0, 0)
+            g_rows = rows[rows.entity_type.isin(types)] if not is_tool else None
+            summary.append({
+                "corpus": corpus, "method": name,
+                "macro_f1": m.at["MACRO", f"{kind}_f1"], "macro_p": m.at["MACRO", f"{kind}_p"],
+                "macro_r": m.at["MACRO", f"{kind}_r"], "micro_f1": m.at["ALL", f"{kind}_f1"],
+                "macro_gain": m.at["MACRO", "gain"] if not is_tool else float("nan"),
+                "n_added": int(g_rows.n_added.sum()) if g_rows is not None else 0,
+                "added_p": ((g_rows.added_p * g_rows.n_added).sum() / g_rows.n_added.sum())
+                           if g_rows is not None and g_rows.n_added.sum() else float("nan"),
+                "types_covered": f"{len(covered)}/{len(mtypes)}",
+                "papers_per_min": round(60 * n_p / secs, 2) if secs else float("nan"),
+            })
     out = _linking_dir() / "scores"
     lead = ["corpus", "method", "entity_type"]
-    table = pd.concat(scores, ignore_index=True)
+    table = pd.concat(detail, ignore_index=True)
     write_tsv(table[lead + [c for c in table.columns if c not in lead]].round(4), out / "detection_scores.tsv")
+    write_tsv(pd.DataFrame(summary).round(4), out / "detection_summary.tsv")
     if selections:
         write_tsv(pd.concat(selections, ignore_index=True).round(4), out / "detection_selection.tsv")
 

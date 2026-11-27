@@ -1,0 +1,5 @@
+# OpenBioNER-v2 (IBM zshot) detection with two description variants, chosen per type on dev.
+stage: detectors
+corpora: [craft, gp2_full]
+detectors:
+  - {name: openbioner, model: disi-unibo-nlp/openbioner-base-v2, descriptions: [short, long], batch_size: 16, max_words: 200}

@@ -194,3 +194,87 @@ def apply(runs: dict[tuple[str, str], pd.DataFrame], selection: pd.DataFrame, mo
         det = runs[(model, r.wording)]
         parts.append(det[(det["entity_type"] == r.entity_type) & (det["score"].astype(float) >= r.threshold)])
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["paper_id", "entity_type"])
+
+
+# ---- scorecard (reports/detection_eval_spec.md) --------------------------------------------------
+
+# Types scored per benchmark (resources are out of scope) and the types the macro average runs over
+# (GO counted once, any aspect, so it does not weigh three times).
+SCORE_TYPES = {
+    "craft": ["gene_protein", "disease", "chemical", "organism", "cell_type", "anatomy", "sequence_feature",
+              "biological_process", "cellular_component", "molecular_function"],
+    "gp2_full": ["gene_protein", "disease", "chemical", "organism", "variant", "cell_model",
+                 "biological_process", "cellular_component", "molecular_function"],
+}
+MACRO_TYPES = {
+    "craft": ["gene_protein", "disease", "chemical", "organism", "cell_type", "anatomy", "sequence_feature", "go"],
+    "gp2_full": ["gene_protein", "disease", "chemical", "organism", "variant", "cell_model", "go"],
+}
+
+
+def macro(scores: pd.DataFrame, types: list[str]) -> dict:
+    """Macro average of precision, recall and F1 over `types` (a type missing from `scores` counts as 0).
+
+    Args:
+        scores: Per-type table from `span_scores` (span_*) or `item_scores` (item_*).
+        types: Types to average over.
+
+    Returns:
+        A MACRO row with the same column names as the inputs' p/r/f1.
+    """
+    kind = "span" if "span_f1" in scores else "item"
+    s = scores.set_index("entity_type")
+    vals = {m: [float(s.at[t, f"{kind}_{m}"]) if t in s.index else 0.0 for t in types] for m in ("p", "r", "f1")}
+    return {"entity_type": "MACRO", **{f"{kind}_{m}": sum(v) / len(v) for m, v in vals.items()}}
+
+
+def span_gain(gold: pd.DataFrame, tools: pd.DataFrame, det: pd.DataFrame, types: list[str]) -> pd.DataFrame:
+    """Recall the detector adds over the tools, and how precise its added spans are (mention level).
+
+    Args:
+        gold: Gold mentions (paper_id, char_start, char_end, entity_type).
+        tools: Tool spans (SciLite and PubTator3 together), same columns.
+        det: Detector spans, same columns.
+        types: Types to report.
+
+    Returns:
+        Per type: tools_r, union_r, gain, n_added (detector spans overlapping no tool span of the type) and
+        added_p (share of those overlapping a gold mention of the type).
+    """
+    rows = []
+    for t in types:
+        g, tl, d = (x[x["entity_type"] == t] for x in (gold, tools, det))
+        span = lambda df: int((df["char_end"].astype(int) - df["char_start"].astype(int)).max()) if len(df) else 1  # noqa: E731
+        ti, ui, gi = _index(tl), _index(pd.concat([tl, d])), _index(g)
+        lt, lu, lg = span(tl), span(pd.concat([tl, d])), span(g)
+        hit = lambda idx, ml: sum(_overlaps(idx, (r.paper_id, t), int(r.char_start), int(r.char_end), ml)  # noqa: E731
+                                  for r in g.itertuples())
+        added = d[[not _overlaps(ti, (r.paper_id, t), int(r.char_start), int(r.char_end), lt) for r in d.itertuples()]]
+        ok = sum(_overlaps(gi, (r.paper_id, t), int(r.char_start), int(r.char_end), lg) for r in added.itertuples())
+        tr, ur = (hit(ti, lt) / len(g), hit(ui, lu) / len(g)) if len(g) else (0.0, 0.0)
+        rows.append({"entity_type": t, "tools_r": tr, "union_r": ur, "gain": ur - tr, "n_added": len(added),
+                     "added_p": ok / len(added) if len(added) else 0.0})
+    return pd.DataFrame(rows)
+
+
+def item_gain(gold: pd.DataFrame, tool_items: pd.DataFrame, det_items: pd.DataFrame, types: list[str]) -> pd.DataFrame:
+    """`span_gain` for distinct (paper, string, type) items (GP2).
+
+    Args:
+        gold: Gold items (paper_id, span_norm, entity_type).
+        tool_items: Items produced by the tools.
+        det_items: Items produced by the detector.
+        types: Types to report.
+
+    Returns:
+        Per type: tools_r, union_r, gain, n_added, added_p.
+    """
+    key = lambda df, t: set(zip(*[df[df["entity_type"] == t][c] for c in ("paper_id", "span_norm")]))  # noqa: E731
+    rows = []
+    for t in types:
+        g, tl, d = key(gold, t), key(tool_items, t), key(det_items, t)
+        added = d - tl
+        tr, ur = (len(g & tl) / len(g), len(g & (tl | d)) / len(g)) if g else (0.0, 0.0)
+        rows.append({"entity_type": t, "tools_r": tr, "union_r": ur, "gain": ur - tr, "n_added": len(added),
+                     "added_p": len(added & g) / len(added) if added else 0.0})
+    return pd.DataFrame(rows)
