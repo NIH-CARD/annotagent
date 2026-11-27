@@ -3,7 +3,8 @@ import pytest
 from pydantic import ValidationError
 
 from annotagent.paths import PROJECT_ROOT
-from annotagent.schema import CONTRACT_COLUMNS, Annotation, Chunk, chunk_json_schema_text, json_schema_text, validate_frame
+from annotagent.schema import (CONTRACT_COLUMNS, Annotation, Chunk, chunk_json_schema_text, json_schema_text, read_chunks,
+                               validate_frame, write_chunks)
 
 BASE = dict(paper_id="PMC123", span_text="GP2", entity_type="gene_protein", source="scilite")
 
@@ -56,3 +57,13 @@ def test_chunk_contract():
 def test_committed_chunk_schema_is_current():
     committed = (PROJECT_ROOT / "schemas" / "chunk.schema.json").read_text()
     assert committed == chunk_json_schema_text(), "run `annotagent schema` to regenerate"
+
+
+def test_chunks_roundtrip_jsonl(tmp_path):
+    chunks = [Chunk(doc_id="PMC1", chunk_id=str(i), section="Methods", text=f"GP2 genotyping {i}",
+                    source="data-gatherer") for i in range(3)]
+    path = write_chunks(chunks, tmp_path / "frozen" / "PMC1.jsonl")
+    assert read_chunks(path) == chunks
+    path.write_text(path.read_text() + '{"doc_id": "PMC1", "chunk_id": "9", "text": ""}\n')
+    with pytest.raises(ValidationError):
+        read_chunks(path)

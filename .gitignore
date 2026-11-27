@@ -17,6 +17,7 @@ __pycache__/
 build/
 dist/
 .venv/
+.venv-notebooks/
 venv/
 .pytest_cache/
 .ipynb_checkpoints/
@@ -25,3 +26,9 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# skill notices (pubmed-database, literature-search-arxiv)
+.licenses/
+
+# R session history
+.Rhistory

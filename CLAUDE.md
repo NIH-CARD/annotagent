@@ -8,7 +8,9 @@ Conventions for working in this repo (mirrors the CARD Catalog).
 - annotagent and data-gatherer are independent: neither imports the other. Both are
   composed by the CARD Catalog; coupling is only through the contracts in
   `annotagent/schema.py` (`Chunk` in, `Annotation` out). Adapters between their formats
-  live in the composer, not here.
+  live in the composer, not here. Exception: dev notebooks under `notebooks/` may import
+  data-gatherer (in `.venv-notebooks`) to freeze its chunks into `data/chunks/`; package
+  code and tests only read the frozen files.
 - annotagent must not depend on the CARD Catalog. Catalog tables are read-only inputs
   located via `--catalog-dir` / `CARD_CATALOG_DIR`; never write there.
 - Heavy ML deps (torch, transformers, peft, datasets) only in the `[train]` extra and never

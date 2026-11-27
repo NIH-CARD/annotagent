@@ -13,6 +13,7 @@ the `section` text they were found in, and are optional because some sources
 import json
 import logging
 from enum import Enum
+from pathlib import Path
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -173,3 +174,39 @@ def validate_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     rejected[VALIDATION_ERRORS_COL] = errors
     logger.info("Validated %d rows: %d valid, %d rejected", len(df), len(valid), len(rejected))
     return valid, rejected
+
+
+def write_chunks(chunks: list[Chunk], path: Path) -> Path:
+    """Write chunks as JSON Lines (one `Chunk` per line), creating parent directories.
+
+    Args:
+        chunks: Validated chunks.
+        path: Destination `.jsonl` file.
+
+    Returns:
+        The path written.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for c in chunks:
+            f.write(c.model_dump_json() + "\n")
+    logger.info("Wrote %d chunks to %s", len(chunks), path)
+    return path
+
+
+def read_chunks(path: Path) -> list[Chunk]:
+    """Read and validate a JSON Lines file of chunks (e.g. frozen data-gatherer output).
+
+    Args:
+        path: `.jsonl` file written by `write_chunks`.
+
+    Returns:
+        The chunks, in file order.
+
+    Raises:
+        ValidationError: If any line does not satisfy the contract.
+    """
+    with path.open(encoding="utf-8") as f:
+        chunks = [Chunk.model_validate_json(line) for line in f if line.strip()]
+    logger.info("Read %d chunks from %s", len(chunks), path)
+    return chunks
