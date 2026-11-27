@@ -1,0 +1,60 @@
+# Interactive JupyterLab on a GPU node, for notebooks/pipeline.ipynb. Shuts itself down after 24 h
+# (activeDeadlineSeconds); delete it when done: kubectl delete pod annotagent-jupyter -n data-gatherer
+# Open it with: kubectl port-forward -n data-gatherer pod/annotagent-jupyter 8888:8888
+# (the login token is in: kubectl logs -n data-gatherer annotagent-jupyter | grep token=)
+# The venv lives on the PVC (/workspace/venv-notebooks), so only the first start installs packages.
+# The PVC is ReadWriteOnce: delete the sync pod before starting this one.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: annotagent-jupyter
+  labels: {app: annotagent, stage: jupyter}
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 86400
+  securityContext:  # cluster policy: GPU pods must not run as root
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: nvidia.com/gpu.product
+                operator: In
+                values: [NVIDIA-H100-NVL, NVIDIA-A100-80GB-PCIe]
+  containers:
+    - name: jupyter
+      image: python:3.12-slim
+      command: ["bash", "-c"]
+      args:
+        - |
+          set -euo pipefail
+          V=/workspace/venv-notebooks
+          if [ ! -x $V/bin/jupyter ]; then
+            python -m venv $V
+            $V/bin/pip install --quiet torch "transformers<5.23" gliner pandas sentencepiece tiktoken protobuf \
+              pyyaml python-dotenv pydantic requests lxml jupyterlab ipykernel
+            $V/bin/python -m ipykernel install --prefix $V --name annotagent-notebooks --display-name annotagent-notebooks
+          fi
+          $V/bin/pip install --quiet --no-deps -e /workspace/code
+          exec $V/bin/jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --notebook-dir=/workspace/code/notebooks
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: ANNOTAGENT_DATA_DIR, value: /workspace/data}
+        - {name: HF_HOME, value: /workspace/hf}
+        - {name: CARD_CATALOG_DIR, value: /workspace/catalog}
+        - {name: PYTHONUNBUFFERED, value: "1"}
+      ports:
+        - {containerPort: 8888, name: jupyter}
+      resources:
+        requests: {cpu: "8", memory: 64Gi, nvidia.com/gpu: 1}
+        limits: {cpu: "16", memory: 96Gi, nvidia.com/gpu: 1}
+      volumeMounts:
+        - {name: work, mountPath: /workspace}
+  volumes:
+    - name: work
+      persistentVolumeClaim: {claimName: annotagent-pvc}
