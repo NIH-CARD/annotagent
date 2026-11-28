@@ -1,101 +1,159 @@
-# Detection scorecard, round 1
+# Detection scorecard
 
-*annotagent, 2026-11-27. Candidate detectors scored against SciLite and PubTator3 by the rules in
-`reports/detection_eval_spec.md`. All settings (threshold per type, GLiNER label wording, OpenBioNER type
-description) were chosen on dev papers only, then applied unchanged to test.*
+*annotagent, 2026-11-28. Every candidate detector scored against SciLite and PubTator3 by the rules in
+`reports/detection_eval_spec.md`. Settings (threshold per type, GLiNER label wording, OpenBioNER type description)
+were chosen on dev papers only, then applied unchanged to test. Round 1: GLiNER base/medium, HunFlair2, OpenBioNER.
+Round 2: GLiNER-biomed large and bi-large, scispaCy, AIONER, VANER2, and Claude Haiku alone (one prompt per paper).*
 
 ## TL;DR
 
-- **No single detector beats the tools on every type. The best choice depends on the type**, which supports the
-  per-type orchestrator.
-- **HunFlair2 is the best detector for the tools' own types:** genes, diseases, organisms and cell lines. On CRAFT
-  genes it reaches F1 **0.81** (tools 0.76, GLiNER 0.69). It adds +0.17 gene recall to the tools, and 58% of what
-  it adds is correct. It is also the fastest: 53 s for all 97 papers on an A100.
-- **GLiNER-biomed is the best general-purpose detector** (CRAFT macro F1 **0.556**) and the only good option for
-  cell types and GO. It is also the main source of variants beyond PubTator3.
-- **OpenBioNER is precise but finds little:** CRAFT macro F1 0.353, with 0.66 precision and 0.27 recall. It is
-  best only on **anatomy** (F1 0.70 vs GLiNER 0.59) and on GO cellular components (83% of its additions correct).
-- **On GP2, the tools combined stay ahead (macro F1 0.591)**, but that benchmark favours them by construction
-  (spec, rule 5). HunFlair2 is the closest detector (0.455) and the most useful addition there: genes +0.13
-  recall, diseases +0.20, chemicals +0.19, cell lines +0.29.
+- **No single tool wins every type.** A detector chosen per type, added to (or replacing) SciLite and PubTator3, is
+  the right shape for the orchestrator.
+- **On CRAFT (human gold, the honest benchmark), three detectors clearly beat the tools (macro F1 0.40):**
+  - **GLiNER-biomed large 0.602.** Best overall; the only good option for sequence features and cell types.
+  - **Claude Haiku alone 0.586,** with the highest precision of the broad detectors (0.71). One prompt per paper,
+    about $0.01 per paper at list price.
+  - **VANER2 0.547,** without GO or sequence features. Best on anatomy (0.79), diseases (0.73) and chemicals (0.59),
+    and level with the best on genes (0.80).
+- **On genes, the specialised taggers lead:** HunFlair2 0.81, VANER2 0.80, AIONER 0.79, against 0.76 for the tools.
+- **On GP2, Claude Haiku scores highest (0.690) and VANER2 is the best non-LLM detector (0.604, tools 0.591).** Claude's
+  GP2 score is inflated: the GP2 gold set is Claude-made.
+- **AIONER (PubTator3's own detector), run by us on every paper,** reaches GP2 macro F1 0.49 against 0.41 for
+  PubTator3's published annotations, mostly because PubTator3 has full text for only part of GP2.
+- **Not useful here:** scispaCy (GP2 macro F1 at most 0.16) and OpenBioNER (precise but finds little).
 
 ## 1. Summary
 
-Macro F1 averages the types equally. A type a detector doesn't produce counts as 0, which is why HunFlair2's
-macro figure is low on CRAFT. "Gain" is the recall that SciLite ∪ PubTator3 ∪ detector reaches above
-SciLite ∪ PubTator3 alone. "Additions correct" is the share of the detector's spans or items that neither tool
-produced and that are in the gold.
+Macro F1 averages the types equally; a type a detector doesn't produce counts as 0, so detectors covering fewer types
+score lower. "Gain" is the recall SciLite ∪ PubTator3 ∪ detector reaches above SciLite ∪ PubTator3. "Additions
+correct" is the share of the detector's spans or items, not produced by either tool, that are in the gold.
 
-| Detector | CRAFT macro F1 | CRAFT P / R | CRAFT gain | CRAFT additions correct | GP2 macro F1 | GP2 gain | GP2 additions correct | Types (CRAFT / GP2) | Papers/min (A100) |
-|---|---|---|---|---|---|---|---|---|---|
-| SciLite + PubTator3 | 0.401 | 0.72 / 0.38 | — | — | **0.591** | — | — | 7/8 · 7/7 | — |
-| SciLite | 0.361 | 0.77 / 0.29 | — | — | 0.419 | — | — | 7/8 · 5/7 | — |
-| PubTator3 | 0.304 | 0.38 / 0.28 | — | — | 0.407 | — | — | 4/8 · 6/7 | — |
-| **GLiNER-biomed** | **0.556** | 0.57 / 0.56 | **+0.27** | 43% | 0.342 | **+0.16** | 14% | 8/8 · 7/7 | not timed* |
-| GLiNER-medium | 0.509 | 0.56 / 0.48 | +0.23 | 43% | 0.352 | +0.15 | 22% | 8/8 · 7/7 | not timed* |
-| **HunFlair2** | 0.360 | 0.40 / 0.36 | +0.04 | **60%** | **0.455** | +0.13 | **36%** | 4/8 · 5/7 | **110–132** |
-| OpenBioNER-base-v2 | 0.353 | 0.66 / 0.27 | +0.17 | 56% | 0.260 | +0.11 | 11% | 8/8 · 7/7 | 6–7 |
+| Detector | CRAFT macro F1 | CRAFT P / R | CRAFT gain | CRAFT additions correct | GP2 macro F1 | GP2 gain | GP2 additions correct | Types (CRAFT · GP2) |
+|---|---|---|---|---|---|---|---|---|
+| SciLite + PubTator3 | 0.401 | 0.72 / 0.38 | — | — | 0.591 | — | — | 7/8 · 7/7 |
+| SciLite | 0.361 | 0.77 / 0.29 | — | — | 0.419 | — | — | 7/8 · 5/7 |
+| PubTator3 | 0.304 | 0.38 / 0.28 | — | — | 0.407 | — | — | 4/8 · 6/7 |
+| **GLiNER-biomed large** | **0.602** | 0.62 / 0.60 | **+0.30** | 48% | 0.414 | +0.19 | 21% | 8/8 · 7/7 |
+| GLiNER-biomed bi-large | 0.589 | 0.63 / 0.57 | +0.28 | 51% | 0.400 | +0.19 | 23% | 8/8 · 7/7 |
+| **Claude Haiku (one prompt per paper)** | 0.586 | **0.71** / 0.52 | +0.22 | 61% | **0.690**\* | +0.27 | 77%\* | 8/8 · 7/7 |
+| GLiNER-biomed base | 0.556 | 0.57 / 0.56 | +0.27 | 43% | 0.342 | +0.16 | 14% | 8/8 · 7/7 |
+| **VANER2** | 0.547 | 0.58 / 0.54 | +0.21 | **72%** | 0.604 | +0.17 | 52% | 6/8 · 6/7 |
+| GLiNER medium | 0.509 | 0.56 / 0.48 | +0.23 | 43% | 0.352 | +0.15 | 22% | 8/8 · 7/7 |
+| AIONER (PubMedBERT) | 0.356 | 0.39 / 0.36 | +0.04 | 57% | 0.491 | +0.15 | 33% | 4/8 · 6/7 |
+| AIONER (Bioformer) | 0.363 | 0.38 / 0.37 | +0.04 | 55% | 0.478 | +0.15 | 31% | 4/8 · 6/7 |
+| HunFlair2 | 0.360 | 0.40 / 0.36 | +0.04 | 60% | 0.455 | +0.13 | 36% | 4/8 · 5/7 |
+| OpenBioNER | 0.353 | 0.66 / 0.27 | +0.17 | 56% | 0.260 | +0.11 | 11% | 8/8 · 7/7 |
+| scispaCy BioNLP13CG | 0.410 | 0.51 / 0.38 | +0.17 | 47% | 0.140 | +0.05 | 4% | 7/8 · 5/7 |
+| scispaCy CRAFT model | (leaked)† | | | | 0.160 | +0.04 | 8% | 5/8 · 3/7 |
 
-\*The GLiNER runs predate the run-time log.
+\* Circular: the GP2 gold set is Claude's blind annotations plus tool annotations Claude accepted on review.
+† Trained on CRAFT; its CRAFT score is not a test result.
 
-## 2. Per type, CRAFT test (span F1, human gold)
+VANER2 is shown with one threshold for all types (its per-type selection on 6 GP2 dev papers overfits: 0.561).
+Claude, AIONER, HunFlair2 and scispaCy give no score, so their per-type and single settings are identical.
 
-| Type | Tools | GLiNER-biomed | HunFlair2 | OpenBioNER | Best |
-|---|---|---|---|---|---|
-| gene_protein | 0.755 | 0.688 | **0.811** | 0.274 | HunFlair2 |
-| disease | 0.683 | 0.613 | **0.692** | 0.397 | HunFlair2 ≈ tools |
-| chemical | **0.522** | 0.501 | 0.502 | 0.097 | tools |
-| organism | **0.913** | 0.711 | 0.879 | 0.382 | tools |
-| cell_type | 0.024 | **0.680** | — | 0.262 | GLiNER |
-| anatomy | 0.016 | 0.590 | — | **0.699** | OpenBioNER |
-| sequence_feature | — | 0.283 | — | **0.317** | OpenBioNER ≈ GLiNER |
-| GO (any aspect) | 0.291 | 0.379 | — | **0.394** | OpenBioNER ≈ GLiNER |
+## 2. Per type, CRAFT test (span F1, human gold, 30 papers)
 
-## 3. Per type, GP2 test (item F1, silver gold)
+| Type | Tools | GLiNER large | Claude Haiku | VANER2 | HunFlair2 | AIONER (PubMedBERT) | Best |
+|---|---|---|---|---|---|---|---|
+| gene_protein | 0.755 | 0.726 | 0.778 | 0.800 | **0.811** | 0.794 | HunFlair2 ≈ VANER2 |
+| disease | 0.683 | 0.590 | 0.685 | **0.729** | 0.692 | 0.646 | VANER2 |
+| chemical | 0.522 | 0.524 | 0.507 | **0.594** | 0.502 | 0.498 | VANER2 |
+| organism | **0.913** | 0.757 | 0.773 | 0.831 | 0.879 | 0.905 | tools ≈ AIONER |
+| cell_type | 0.024 | **0.755** | 0.617 | 0.630 | — | — | GLiNER large |
+| anatomy | 0.016 | 0.677 | 0.680 | **0.788** | — | — | VANER2 |
+| sequence_feature | — | **0.357** | 0.267 | — | — | — | GLiNER large |
+| GO (any aspect) | 0.291 | **0.426** | 0.378 | — | — | — | GLiNER large |
+| — cellular_component | — | 0.417 | **0.480** | — | — | — | Claude |
+| — biological_process | — | **0.400** | 0.375 | — | — | — | GLiNER large |
+| — molecular_function | — | 0.084 | **0.113** | — | — | — | (all poor) |
 
-| Type | Tools | GLiNER-biomed | HunFlair2 | OpenBioNER | Best detector |
-|---|---|---|---|---|---|
-| gene_protein | **0.808** | 0.551 | 0.793 | 0.261 | HunFlair2 |
-| disease | 0.615 | 0.617 | **0.665** | 0.344 | HunFlair2 |
-| chemical | 0.672 | 0.538 | **0.711** | 0.228 | HunFlair2 |
-| organism | **0.422** | 0.095 | 0.405 | 0.381 | HunFlair2 |
-| cell_model | 0.578 | 0.031 | **0.611** | 0.212 | HunFlair2 |
-| variant | **0.560** | 0.318 | — | 0.181 | GLiNER (as an addition: +0.27 recall) |
-| GO (any aspect) | **0.482** | 0.244 | — | 0.211 | GLiNER |
+Exact-boundary F1 over all types: VANER2 0.55, Claude 0.52, tools 0.42, GLiNER large 0.42, AIONER 0.42.
 
-## 4. What this means for the orchestrator
+## 3. Per type, GP2 test (item F1, silver gold, 60 papers)
 
-A first per-type assignment for the detection step. Each detector's output is added to the tools' annotations
-for that type, never replacing them:
+| Type | Tools | Claude Haiku\* | VANER2 | HunFlair2 | AIONER (PubMedBERT) | GLiNER large | Best non-LLM |
+|---|---|---|---|---|---|---|---|
+| gene_protein | 0.808 | 0.898 | **0.877** | 0.793 | 0.786 | 0.679 | VANER2 |
+| disease | 0.615 | 0.776 | **0.687** | 0.665 | 0.649 | 0.626 | VANER2 |
+| chemical | 0.672 | 0.666 | **0.718** | 0.711 | 0.690 | 0.560 | VANER2 |
+| organism | 0.422 | 0.374 | **0.505** | 0.405 | 0.391 | 0.244 | VANER2 |
+| variant | 0.560 | 0.867 | **0.680** | — | 0.546 | 0.406 | VANER2 |
+| cell_model | 0.578 | 0.667 | **0.757** | 0.611 | 0.373 | 0.057 | VANER2 |
+| GO (any aspect) | **0.482** | 0.580 | — | — | — | 0.328 | tools |
 
-| Type | Add to SciLite + PubTator3 |
-|---|---|
-| gene_protein, disease, chemical, organism, cell_model | HunFlair2 |
-| cell_type, GO, variant (beyond patterns) | GLiNER-biomed |
-| anatomy | OpenBioNER, or GLiNER (simpler: one model fewer) |
+\* Circular (see section 1).
 
-The next measurement is this combination's own score: tools ∪ the chosen detector per type, on the same test
-papers. A further question is whether adding only the high-confidence additions improves F1, not just recall.
+## 4. Time and cost
 
-## 5. Run notes
+Measured run times, excluding installs and model downloads. GPU is one A100. Claude's time is the sum of its calls'
+model time, run 8 in parallel.
 
-- **HunFlair2:** `flair`, model `hunflair2`, 200-word passages. Its tags (Gene, Disease, Chemical, Species,
-  CellLine) map to our types. No score threshold, so "per_type" and "single" differ only by rounding.
-- **OpenBioNER:** `disi-unibo-nlp/openbioner-base-v2` through IBM `zshot` 0.0.11. It needs `transformers<5`, and
-  zshot imports `gliner`.
-  - zshot cuts each passage to fit 512 tokens minus the longest type description, and its offset code crashed
-    on the cut text, so passages are 60 words.
-  - All 20,133 passages ran, none failed.
-  - It gives each token a single type, so types compete for every word. This explains its low recall
-    (genes: 1,705 predicted against 7,954 in the gold).
-  - About 2% of its spans keep a trailing punctuation mark, which overlap scoring tolerates.
-- **Compute:** both ran inside the cluster Jupyter pod (A100). A separate job couldn't be scheduled, because
-  the shared volume can only be used from one machine at a time and that machine's GPUs were all taken.
-- **Not yet run:** AIONER (PubTator3's own detector, TensorFlow 2.3), as round 1b.
+| Detector | Device | CRAFT, 97 papers | GP2, 66 papers | Papers per minute |
+|---|---|---|---|---|
+| HunFlair2 | GPU | 53 s | 30 s | ~120 |
+| scispaCy (each model) | CPU | ~75 s | ~48 s | ~80 |
+| GLiNER-biomed bi-large | GPU | ~90 s per wording | ~80 s per wording | ~25–65 |
+| GLiNER-biomed large | GPU | ~115 s per wording | ~95 s per wording | ~14–50 |
+| VANER2 (8B Llama encoder) | GPU | 340 s | 202 s | ~18 |
+| OpenBioNER | GPU | ~470 s per description set | ~267 s per description set | ~6–15 |
+| AIONER Bioformer | CPU‡ | 34 min | 19 min | ~3 |
+| AIONER PubMedBERT | CPU‡ | 75 min | 35 min | ~1.5 |
+| Claude Haiku | API | 30 test papers: 23 min of model time, $0.29 | 60 test papers: 19 min, $0.34 | ~1.3 per call stream; ~10 with 8 in parallel |
+
+‡ TensorFlow 2.3 doesn't support A100/H100, so AIONER ran on CPU, with both models in parallel. On a supported GPU it
+would be much faster.
+
+Claude's cost is the CLI's list-price figure: about $0.63 for 90 papers, roughly $0.007 per paper. At catalog scale
+(say 100,000 papers) that is about $700, and the calls parallelise freely.
+
+## 5. What this means for the orchestrator
+
+A per-type assignment, from CRAFT (human gold) where it can decide and from GP2 where CRAFT has no such type:
+
+| Type | Detector to add | Runner-up |
+|---|---|---|
+| gene_protein | VANER2 or HunFlair2 | AIONER, Claude |
+| disease, chemical, anatomy, cell_model, variant | VANER2 | Claude |
+| organism | the tools (already 0.91) | AIONER |
+| cell_type, sequence_feature, GO | GLiNER-biomed large | Claude |
+
+Claude Haiku is a strong general detector at low cost and should be a candidate in every type, especially where
+context decides (the GP2-style collisions, GO cellular components). Two caveats: its strings must be mapped back to
+positions (done here by exact search, which also tags occurrences it didn't mean), and its GP2 numbers can't be
+trusted until GP2 has human labels.
+
+Next measurement: the combined output (tools + the chosen detector per type, and the same without the tools) on
+the same test papers.
+
+## 6. Claude Haiku as a linker (in progress)
+
+Same mentions and gold IDs as the linking scorecard (CRAFT test 8,296 distinct mentions, GP2 2,629), IDs from
+memory with no candidate lists. **Stopped at 21 of 96 papers** when the Claude subscription's usage cap was reached; it
+resumes from where it stopped once an API key is available (`scripts/claude_link.py`). On the first GP2 paper it
+linked 9 of 21 correctly, answering NONE when unsure but also giving plausible wrong IDs (for example MONDO numbers
+for multiple system atrophy and progressive supranuclear palsy).
+
+## 7. Run notes
+
+- **Claude Haiku (detection):** `scripts/claude_detect.py`, model `claude-haiku-5-5` through the `claude` CLI
+  (`claude -p`, no tools), effort medium. One call per paper: the type definitions OpenBioNER also got, then the full
+  text. It returns distinct (mention, type) pairs as JSON; each mention is mapped to every word-bounded exact
+  occurrence in the text (`detectors.spans_from_strings`). Raw answers: `data/linking/claude/<corpus>/<paper>.json`.
+- **VANER2:** Llama-3.1-8B-Instruct + VANER2 adapters, torch 2.3.1, run without `torch.compile` (it fails without a
+  passwd entry for the pod user and falls back to eager mode). Its Anatomy and CellType heads map to our types; it has
+  no GO or sequence-feature heads.
+- **AIONER:** ncbi/AIONER in TensorFlow 2.3 / Python 3.6, CPU. Installing it took prebuilt packages only, plus
+  `contextvars` built from source, which has no Python 3.6 wheel.
+- **scispaCy:** 0.5.5 with spaCy 3.7 and numpy 1.26.4 (its wheels need numpy 1.x).
+- **GLiNER-biomed large / bi-large:** same wordings, thresholds and scoring as base.
+- **OpenBioNER:** IBM `zshot` 0.0.11 needs `transformers<5` and imports `gliner`; passages are 60 words because zshot
+  left-truncates longer ones and crashes on the cut text.
+- **Compute:** GPU jobs on the cluster (`deploy/k8s/job-detectors.yaml`, `job-detectors2.yaml`, `job-vaner2.yaml`),
+  each step logging failures and continuing so jobs finish without a connection.
 
 ## Reproduce
 
-- Detections: `data/linking/detections/<corpus>/<detector>__<config>.tsv` (+ `.meta.json`), produced by
-  `annotagent.cli link-gpu --config configs/linking/{hunflair2,openbioner}.yaml`
-  (cluster: `deploy/k8s/job-detectors.yaml`).
+- Detections: `data/linking/detections/<corpus>/<detector>__<config>.tsv` + `.meta.json` (run time, device, papers;
+  cost for Claude).
 - Scores: `annotagent detect-score` → `data/linking/scores/detection_{scores,summary,selection}.tsv`.

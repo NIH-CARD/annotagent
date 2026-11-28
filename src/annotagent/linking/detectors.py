@@ -323,3 +323,30 @@ def read_vaner2_output(path, texts: dict[str, str], types: list[str]) -> pd.Data
         logger.info("VANER2: unmapped types %s", sorted(unmapped))
     logger.info("VANER2 output %s: %d spans", path, len(rows))
     return pd.DataFrame(rows, columns=DETECTION_COLUMNS)
+
+
+def spans_from_strings(text: str, paper: str, entities: list[dict], types: list[str]) -> list[dict]:
+    """Turn an LLM's list of (mention string, type) into spans: every occurrence of the string in the text.
+
+    An occurrence counts only at word boundaries (no letter or digit right before or after it), matched exactly
+    (same characters and case), so the LLM is scored like the span detectors.
+
+    Args:
+        text: The paper's full text.
+        paper: Paper id.
+        entities: [{"text": mention, "type": our type}] as returned by the LLM.
+        types: Our entity types to keep.
+
+    Returns:
+        Detection rows (`DETECTION_COLUMNS`), score 1.
+    """
+    rows, seen = [], set()
+    for e in entities:
+        mention, typ = str(e.get("text", "")).strip(), e.get("type")
+        if not mention or typ not in types or (mention, typ) in seen:
+            continue
+        seen.add((mention, typ))
+        for m in re.finditer(r"(?<![0-9A-Za-z])" + re.escape(mention) + r"(?![0-9A-Za-z])", text):
+            rows.append({"paper_id": paper, "char_start": m.start(), "char_end": m.end(), "span_text": mention,
+                         "label": typ, "entity_type": typ, "score": 1.0})
+    return rows

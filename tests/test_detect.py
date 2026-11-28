@@ -244,3 +244,15 @@ def test_vaner2_output_and_mapping(tmp_path):
     det = detectors.read_vaner2_output(out, texts, ["gene_protein", "disease"])
     assert det[["span_text", "entity_type", "score"]].values.tolist() == [["LRRK2", "gene_protein", 0.93],
                                                                            ["PD", "disease", 0.81]]
+
+
+def test_spans_from_strings_word_boundaries():
+    from annotagent.linking import detectors
+
+    text = "GP2 and LRRK2; LRRK2 kinase. Not LRRK20. Parkinson's disease."
+    rows = detectors.spans_from_strings(text, "P1", [{"text": "LRRK2", "type": "gene_protein"},
+                                                     {"text": "LRRK2", "type": "gene_protein"},
+                                                     {"text": "Parkinson's disease", "type": "disease"},
+                                                     {"text": "x", "type": "resource"}], ["gene_protein", "disease"])
+    assert [(r["char_start"], r["span_text"]) for r in rows] == [(8, "LRRK2"), (15, "LRRK2"),
+                                                                  (41, "Parkinson's disease")]
