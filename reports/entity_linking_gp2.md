@@ -290,10 +290,10 @@ nearest-neighbour search: same ontology names, same queries, top 20, mean poolin
 
 | | CRAFT test acc@1 | CRAFT test r@10 | gp2_full acc@1 | gp2_full r@10 | gp2_full tool_missed acc@1 |
 |---|---|---|---|---|---|
-| SapBERT (span) | **0.804** | — | **0.843** | **0.945** | **0.770** |
-| SapBERT + long form | **0.808** | — | **0.859** | **0.960** | **0.810** |
-| BioLORD (span) | 0.761 | — | 0.781 | 0.886 | 0.636 |
-| BioLORD + long form | 0.755 | — | 0.790 | 0.897 | 0.669 |
+| SapBERT (span) | **0.804** | 0.935 | **0.843** | **0.945** | **0.770** |
+| SapBERT + long form | **0.808** | **0.939** | **0.859** | **0.960** | **0.810** |
+| BioLORD (span) | 0.761 | 0.891 | 0.781 | 0.886 | 0.636 |
+| BioLORD + long form | 0.755 | 0.903 | 0.790 | 0.897 | 0.669 |
 
 All corpus, all strata (r@10): CRAFT SapBERT 0.948 vs BioLORD 0.903.
 
