@@ -172,6 +172,28 @@ list**. The other methods are as reported in `reports/entity_linking_gp2.md`.
 - **Compute:** GPU jobs on the cluster (`deploy/k8s/job-detectors.yaml`, `job-detectors2.yaml`, `job-vaner2.yaml`),
   each step logging failures and continuing so jobs finish without a connection.
 
+## 8. Qwen3-30B-A3B alone (open weights): not usable on whole papers yet
+
+Same prompt and type definitions as Claude Haiku (`linking/llm_detect.py`, stage `llm_detect`), whole paper per
+prompt, `Qwen/Qwen3-30B-A3B-Instruct-2507-FP8` with vLLM on one A100 (about 25–45 min for the 90 papers). Two runs:
+
+| Run | Output form, decoding | Answers hitting the output limit | CRAFT macro F1 | GP2 macro F1 |
+|---|---|---|---|---|
+| 1 (`qwen3-30b-a3b-greedy`) | list of {text, type}, greedy, 12k tokens | 61 / 90 | 0.285 | 0.291 |
+| 2 (`qwen3-30b-a3b`) | {type: [mentions]}, compact JSON, temperature 0.7 + presence penalty 1.0, 16k tokens | 71 / 90 | 0.346 | 0.224 |
+| Claude Haiku, for reference | list of {text, type} | 0 / 90 | 0.586 | 0.690 |
+
+**Neither run measures what Qwen can do; both measure how it fails on a long, exhaustive list:**
+- **Run 1, greedy decoding,** falls into repetition loops: one string repeated until the limit ("p.Gly2019Ser" ×457,
+  a Michael J. Fox Foundation URL typed as an organism ×288).
+- **Run 2, with the presence penalty,** stops repeating but drifts into inventing variants instead ("expression stand",
+  "expression podium", "expression dais"; "GBA1 HNF1β", "GBA1 HNF3γ"). Invented strings rarely occur in the text, so
+  they are dropped. The real damage is that the list ends before the paper is covered, and type labels drift
+  (e.g. "cerebellar ataxia" under chemical).
+
+**Next step if pursued:** chunk each paper (sections of a few thousand tokens, each with its own short list), greedy
+decoding, no penalty, then merge. That changes the protocol relative to Claude's one-call-per-paper.
+
 ## Reproduce
 
 - Detections: `data/linking/detections/<corpus>/<detector>__<config>.tsv` + `.meta.json` (run time, device, papers;

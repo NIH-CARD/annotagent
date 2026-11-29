@@ -74,30 +74,47 @@ def parse_json_field(text: str, key: str):
 class Generator:
     """vLLM offline engine with JSON-constrained greedy decoding."""
 
-    def __init__(self, model: str, max_model_len: int = 4096, gpu_memory_utilization: float = 0.9):
+    def __init__(self, model: str, max_model_len: int = 4096, gpu_memory_utilization: float = 0.9,
+                 **engine_args):
         """Load the model.
 
         Args:
             model: Hugging Face model id.
             max_model_len: Context length.
             gpu_memory_utilization: Share of GPU memory for vLLM.
+            **engine_args: Further vLLM engine arguments (e.g. structured_outputs_config).
         """
         from vllm import LLM
 
-        self.llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
-                       enable_prefix_caching=True)
+        if isinstance(engine_args.get("structured_outputs_config"), dict):
+            from vllm.config import StructuredOutputsConfig
 
-    def chat(self, conversations: list[list[dict]], schema: dict, max_tokens: int = 64) -> list[str]:
-        """Generate one JSON answer per conversation."""
+            engine_args["structured_outputs_config"] = StructuredOutputsConfig(**engine_args["structured_outputs_config"])
+        self.llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
+                       enable_prefix_caching=True, **engine_args)
+
+    def chat(self, conversations: list[list[dict]], schema: dict | list[dict], max_tokens: int = 64,
+             **sampling) -> list[str]:
+        """Generate one JSON answer per conversation (greedy unless `sampling` overrides it).
+
+        Args:
+            conversations: Chat messages per prompt.
+            schema: One JSON schema for all prompts, or one per prompt.
+            max_tokens: Output token limit.
+            **sampling: SamplingParams overrides (temperature, top_p, top_k, presence_penalty, seed, ...).
+        """
         from vllm import SamplingParams
 
+        schemas = schema if isinstance(schema, list) else [schema] * len(conversations)
+        opts = {"temperature": 0, **sampling}
         try:
             from vllm.sampling_params import StructuredOutputsParams
-            params = SamplingParams(temperature=0, max_tokens=max_tokens,
-                                    structured_outputs=StructuredOutputsParams(json=schema))
+            params = [SamplingParams(max_tokens=max_tokens, structured_outputs=StructuredOutputsParams(json=s), **opts)
+                      for s in schemas]
         except ImportError:
             from vllm.sampling_params import GuidedDecodingParams
-            params = SamplingParams(temperature=0, max_tokens=max_tokens, guided_decoding=GuidedDecodingParams(json=schema))
+            params = [SamplingParams(max_tokens=max_tokens, guided_decoding=GuidedDecodingParams(json=s), **opts)
+                      for s in schemas]
         outputs = self.llm.chat(conversations, params, use_tqdm=True)
         return [o.outputs[0].text for o in outputs]
 

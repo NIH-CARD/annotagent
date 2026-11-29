@@ -60,7 +60,7 @@ class SapBERT:
             for i in range(0, len(texts), self.batch_size):
                 batch = self.tokenizer(texts[i:i + self.batch_size], padding=True, truncation=True,
                                        max_length=self.max_length, return_tensors="pt").to(self.device)
-                hidden = self.model(**batch).last_hidden_state.float()
+                hidden = self.model(**batch)[0].float()  # [0] = last hidden state (ModelOutput or tuple)
                 if self.pooling == "mean":
                     mask = batch["attention_mask"].unsqueeze(-1).float()
                     vec = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)

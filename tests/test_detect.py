@@ -267,3 +267,17 @@ def test_llm_detect_parse_salvages_cut_off_json():
     ents, complete = parse_entities(cut)
     assert not complete
     assert ents == [{"text": "LRRK2", "type": "gene_protein"}, {"text": "Parkinson's disease", "type": "disease"}]
+
+
+def test_llm_detect_parse_grouped_and_cut_off():
+    from annotagent.linking.llm_detect import grouped_schema, parse_entities
+
+    assert grouped_schema("gp2_full")["required"][0] == "gene_protein"
+    full = '{"gene_protein":["GP2","LRRK2"],"disease":["PD"]}'
+    ents, complete = parse_entities(full)
+    assert complete and {"text": "PD", "type": "disease"} in ents and len(ents) == 3
+    cut = '{"gene_protein":["LRRK2","GBA1"],"disease":["Parkinson\\u0027s disease","early-on'
+    ents, complete = parse_entities(cut)
+    assert not complete
+    assert ents == [{"text": "LRRK2", "type": "gene_protein"}, {"text": "GBA1", "type": "gene_protein"},
+                    {"text": "Parkinson's disease", "type": "disease"}]

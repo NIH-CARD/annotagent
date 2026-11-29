@@ -1,8 +1,10 @@
 """An LLM as a stand-alone detector: one prompt per paper, entity strings back (detector scorecard).
 
-The prompt, type definitions and output schema are shared by every LLM detector so their scores compare:
-Claude via the `claude` CLI (`scripts/claude_detect.py`) and open-weights models via vLLM (`run`, stage
-`llm_detect`). The returned (mention, type) strings are mapped to every word-bounded occurrence in the text
+The prompt and type definitions are shared by every LLM detector so their scores compare: Claude via the
+`claude` CLI (`scripts/claude_detect.py`, flat `SCHEMA` list of {text, type}) and open-weights models via vLLM
+(`run`, stage `llm_detect`). Open models answer in the grouped form `{type: [mentions]}` (`grouped_schema`): the
+type names are fixed keys and each mention is a bare string, about a third of the tokens, which matters because
+long entity lists are where open models run out of output or start repeating themselves. The returned (mention, type) strings are mapped to every word-bounded occurrence in the text
 (`detectors.spans_from_strings`) and written as `detections/<corpus>/<name>__default.tsv` + `.meta.json`.
 
 Papers: CRAFT test and GP2 test (the GP2 dev papers excluded), as for every detector.
@@ -46,6 +48,13 @@ Instructions:
 - Give the most specific type that applies; a string can have two types only if the text uses it both ways."""
 
 
+def grouped_schema(corpus: str) -> dict:
+    """JSON schema {type: [mention, ...]} with one required key per scored type of the corpus."""
+    types = SCORE_TYPES[corpus]
+    return {"type": "object", "additionalProperties": False, "required": types,
+            "properties": {t: {"type": "array", "items": {"type": "string"}} for t in types}}
+
+
 def system_prompt(corpus: str) -> str:
     """The system prompt with the corpus's scored types and their long descriptions."""
     return SYSTEM.format(defs="\n".join(f"- {t}: {DESCRIPTIONS['long'][t]}" for t in SCORE_TYPES[corpus]))
@@ -63,17 +72,31 @@ def papers() -> list[dict]:
 
 
 def parse_entities(text: str) -> tuple[list[dict], bool]:
-    """Read the entity list from a JSON answer; if it was cut off, keep every complete entity object.
+    """Read the entity list from a JSON answer (flat or grouped); if it was cut off, keep every complete entity.
 
     Args:
-        text: Raw model output.
+        text: Raw model output, either {"entities": [{text, type}]} or {type: [mention, ...]}.
 
     Returns:
-        (entities, complete): complete is False when the JSON had to be salvaged.
+        (entities as [{text, type}], complete): complete is False when the JSON had to be salvaged.
     """
     try:
-        return json.loads(text)["entities"], True
-    except (json.JSONDecodeError, KeyError, TypeError):
+        data = json.loads(text)
+        if "entities" in data:
+            return data["entities"], True
+        return [{"text": m, "type": t} for t, ms in data.items() for m in ms], True
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        pass
+    if '"entities"' not in text[:40]:  # grouped: walk the complete strings; a string followed by ":" is a type key
+        ents, typ = [], None
+        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"(\s*:)?', text):
+            value = json.loads(f'"{m.group(1)}"')
+            if m.group(2):
+                typ = value
+            elif typ is not None and m.end() < len(text):  # a string cut at the very end may be incomplete
+                ents.append({"text": value, "type": typ})
+        return ents, False
+    else:
         found = re.findall(r'\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"type"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}', text)
         return [{"text": json.loads(f'"{t}"'), "type": json.loads(f'"{y}"')} for t, y in found], False
 
@@ -119,11 +142,13 @@ def run(config: dict) -> None:
 
     name, items = config["name"], papers()
     raw_dir = data_dir() / "linking" / "llm_detect" / name
-    gen = Generator(config["model"], config.get("max_model_len", 49152), config.get("gpu_memory_utilization", 0.9))
+    gen = Generator(config["model"], config.get("max_model_len", 49152), config.get("gpu_memory_utilization", 0.9),
+                    **config.get("engine", {}))
     convs = [[{"role": "system", "content": system_prompt(i["corpus"])},
               {"role": "user", "content": "Article:\n\n" + i["path"].read_text(encoding="utf-8")}] for i in items]
     t0 = time.time()
-    outputs = gen.chat(convs, SCHEMA, max_tokens=config.get("max_tokens", 12000))
+    outputs = gen.chat(convs, [grouped_schema(i["corpus"]) for i in items], max_tokens=config.get("max_tokens", 12000),
+                       **config.get("sampling", {}))
     total = time.time() - t0
     answers, cut = [], 0
     for item, text in zip(items, outputs):

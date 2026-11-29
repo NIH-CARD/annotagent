@@ -2,9 +2,15 @@
 # type definitions and string-to-span mapping as Claude Haiku (scripts/claude_detect.py), on CRAFT test + GP2 test.
 # Official FP8 release of the reranker's model (Qwen3-30B-A3B-Instruct-2507): 31 GB instead of 61 GB, so it fits
 # the shared volume, and leaves more A100 memory for long papers (vLLM runs FP8 weights on Ampere as weight-only).
+# Run 1 (greedy, pretty-printed {text, type} list, 12k tokens) looped on 61 of 90 papers ("p.Gly2019Ser" x457).
+# Run 2: grouped {type: [mentions]} output, no JSON whitespace, Qwen's recommended sampling for the 2507 Instruct
+# models plus a presence penalty against repeated strings, fixed seed.
 stage: llm_detect
 name: qwen3-30b-a3b
 model: Qwen/Qwen3-30B-A3B-Instruct-2507-FP8
 max_model_len: 49152
-max_tokens: 12000
+max_tokens: 16000
 gpu_memory_utilization: 0.92
+engine:
+  structured_outputs_config: {backend: xgrammar, disable_any_whitespace: true}
+sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.0, seed: 0}

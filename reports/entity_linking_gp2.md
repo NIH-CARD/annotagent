@@ -281,7 +281,7 @@ Caveats specific to `gp2_full`:
 - Source predictions are matched by exact string. A tool that tagged an overlapping string (for example "PD" inside "early-onset PD") gets no credit,
   so the pubtator3 and scilite rows understate the tools on `tool_found`.
 
-## 7. BioLORD-2023 instead of SapBERT (2026-11-29)
+## 7. BioLORD-2023 and CODER++ instead of SapBERT (2026-11-29)
 
 BioLORD-2023 (`FremyCompany/BioLORD-2023`; Remy et al., JAMIA 2024) is trained on concept definitions as well as
 names, and is reported to beat SapBERT on concept similarity. We ran it as a drop-in for SapBERT's
@@ -307,6 +307,24 @@ All corpus, all strata (r@10): CRAFT SapBERT 0.948 vs BioLORD 0.903.
 (related concepts end up close together), which hurts exact name matching for gene, protein, GO and disease
 names. Its licence ("other": IHTSDO and NLM/UMLS terms) would also need clearing for use in the CARD Catalog.
 Predictions: `data/linking/predictions/<corpus>/{biolord,biolord_abbrev,gen_biolord}.tsv`.
+
+**CODER++ (2026-11-29).** `GanjinZero/coder_eng_pp` (Zeng, Yuan & Yu 2022; Apache-2.0) adds UMLS knowledge-graph
+relations and hard negatives to SapBERT-style synonym training. Same drop-in run (`configs/linking/coder.yaml`,
+[CLS] pooling, 32 tokens):
+
+| | CRAFT test acc@1 | CRAFT test r@10 | gp2_full acc@1 | gp2_full r@10 | gp2_full tool_missed acc@1 |
+|---|---|---|---|---|---|
+| SapBERT + long form | **0.808** | **0.939** | **0.859** | **0.960** | **0.810** |
+| CODER++ (span) | 0.730 | 0.895 | 0.778 | 0.870 | 0.655 |
+| CODER++ + long form | 0.730 | 0.906 | 0.788 | 0.878 | 0.682 |
+
+**Per ontology, CODER++ vs SapBERT (with long form):**
+- It ties on CHEBI and NCBITaxon.
+- It loses everywhere else, most on CL (CRAFT 0.51 vs 0.79), GO (0.54 vs 0.76) and MONDO (gp2_full 0.62 vs 0.78).
+
+**Both relation-trained encoders (BioLORD, CODER++) lose to SapBERT by 5–8 points at rank 1.** Pulling related
+concepts together blurs the exact distinctions linking needs, so relations belong in the reranker's input or as
+hard negatives, not in the embedding space.
 
 ## Runtime
 
