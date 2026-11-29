@@ -93,14 +93,23 @@ def run(config: dict) -> None:
     elif stage == "sapbert":
         from annotagent.linking.sapbert import SapBERT, run as run_sapbert, write_all
 
-        encoder = SapBERT(model, batch_size=config.get("batch_size", 1024))
+        # other name encoders (e.g. BioLORD) reuse this stage under their own method name; only SapBERT
+        # feeds gen_sieve and the candidate lists, so a comparison run never overwrites them
+        method = config.get("method", "sapbert")
+        encoder = SapBERT(model, batch_size=config.get("batch_size", 1024), max_length=config.get("max_length", 25),
+                          pooling=config.get("pooling", "cls"))
         for corpus in corpora:
             task = _task(corpus)
             targets = sorted(set(task["target"]))
             gen_path = _ldir() / "generated" / f"{corpus}.tsv"
             gen_names = read_tsv(gen_path) if gen_path.exists() else None
             names = {t: ontology.load(t).names for t in targets}
-            preds = run_sapbert(task, names, encoder, gen_names)
+            t0 = time.time()
+            preds = run_sapbert(task, names, encoder, gen_names, method=method)
+            logger.info("%s on %s: %.0f s", method, corpus, time.time() - t0)
+            if method != "sapbert":
+                write_all(preds, _ldir() / "predictions" / corpus)
+                continue
             if gen_names is not None:
                 gen_task = task.drop(columns="span_text").merge(
                     gen_names.rename(columns={"gen_name": "span_text"}), on="mention_id")

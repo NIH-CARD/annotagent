@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Render the linking Job for one stage and print it (default) or apply it (--apply).
-# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|encoders|detectors|detectors2|vaner2> [--apply] [--corpora C1 C2 ...]
-#   encoders = GLiNER then KRISSBERT in one job (job-encoder.yaml); detectors = HunFlair2 + OpenBioNER
+# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|encoders|biolord|detectors|detectors2|vaner2> [--apply] [--corpora C1 C2 ...]
+#   encoders = GLiNER then KRISSBERT in one job (job-encoder.yaml); biolord = BioLORD-2023 search (job-encoder.yaml); detectors = HunFlair2 + OpenBioNER
 #   (job-detectors.yaml); detectors2 = GLiNER large, scispaCy, AIONER (job-detectors2.yaml); vaner2 = VANER2 (job-vaner2.yaml); --corpora applies to LLM stages only
 set -euo pipefail
-stage="${1:?stage: gen | sapbert | rerank | encoders | detectors | detectors2 | vaner2}"
-case "$stage" in gen|sapbert|rerank|encoders|detectors|detectors2|vaner2) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
+stage="${1:?stage: gen | sapbert | rerank | encoders | biolord | detectors | detectors2 | vaner2}"
+case "$stage" in gen|sapbert|rerank|encoders|biolord|detectors|detectors2|vaner2) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
 shift
 apply=0; extra=""
 while [[ $# -gt 0 ]]; do
@@ -17,6 +17,9 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ $stage == detectors || $stage == detectors2 || $stage == vaner2 ]]; then
   manifest="$(cat "$(dirname "$0")/job-$stage.yaml")"
+elif [[ $stage == biolord ]]; then
+  manifest="$(sed -e "s/STAGES/biolord/" -e "s/annotagent-link-encoders/annotagent-link-biolord/" \
+    -e "s/stage: encoders/stage: biolord/g" "$(dirname "$0")/job-encoder.yaml")"
 elif [[ $stage == encoders ]]; then
   manifest="$(sed -e "s/STAGES/gliner krissbert/" "$(dirname "$0")/job-encoder.yaml")"
 else

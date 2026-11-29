@@ -1,0 +1,11 @@
+# BioLORD-2023 (Remy et al. 2024, JAMIA; FremyCompany/BioLORD-2023) as a drop-in for SapBERT's nearest-neighbour
+# search: same names, queries and top-20 output, written as biolord / biolord_abbrev / gen_biolord. Mean pooling
+# and 128 tokens as in its sentence-transformers config. Does not touch the SapBERT candidate lists.
+# Licence: "other" (IHTSDO and NLM/UMLS terms, trained on UMLS/SNOMED-derived data): evaluation only until cleared.
+stage: sapbert
+method: biolord
+model: FremyCompany/BioLORD-2023
+pooling: mean
+max_length: 128
+corpora: [craft, gp2_full]
+batch_size: 512

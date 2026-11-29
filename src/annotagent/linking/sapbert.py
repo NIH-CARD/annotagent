@@ -7,6 +7,9 @@ Every name of the target ontology (labels and synonyms) is embedded with the
 nearest names (cosine, exact search with chunked matmul on GPU) give ranked terms
 (best score per term).
 
+The same code runs other name encoders under their own method prefix (config `method`, `pooling`,
+`max_length`), e.g. BioLORD-2023 (`FremyCompany/BioLORD-2023`, mean pooling) as `biolord`, `biolord_abbrev`.
+
 Query variants, each written as its own method:
   sapbert          the span
   sapbert_abbrev   the in-paper long form if the span is a defined abbreviation, else the span
@@ -26,9 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 class SapBERT:
-    """Batched SapBERT encoder."""
+    """Batched name encoder: SapBERT ([CLS] pooling) or a sentence-transformers model such as BioLORD (mean pooling)."""
 
-    def __init__(self, model_name: str, device: str = "cuda", max_length: int = 25, batch_size: int = 1024):
+    def __init__(self, model_name: str, device: str = "cuda", max_length: int = 25, batch_size: int = 1024,
+                 pooling: str = "cls"):
         """Load the model.
 
         Args:
@@ -36,25 +40,33 @@ class SapBERT:
             device: torch device.
             max_length: Token limit per string.
             batch_size: Strings per forward pass.
+            pooling: "cls" ([CLS] vector, SapBERT) or "mean" (attention-masked token mean, sentence-transformers).
         """
+        if pooling not in ("cls", "mean"):
+            raise ValueError(f"Unknown pooling {pooling!r}")
         import torch
         from transformers import AutoModel, AutoTokenizer
 
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         self.model = AutoModel.from_pretrained(model_name).to(device).half().eval()
-        self.device, self.max_length, self.batch_size = device, max_length, batch_size
+        self.device, self.max_length, self.batch_size, self.pooling = device, max_length, batch_size, pooling
 
     def encode(self, texts: list[str]):
-        """Return an (n, dim) fp16 tensor of L2-normalized [CLS] embeddings on the device."""
+        """Return an (n, dim) fp16 tensor of L2-normalized embeddings ([CLS] or mean pooled) on the device."""
         torch = self.torch
         out = []
         with torch.inference_mode():
             for i in range(0, len(texts), self.batch_size):
                 batch = self.tokenizer(texts[i:i + self.batch_size], padding=True, truncation=True,
                                        max_length=self.max_length, return_tensors="pt").to(self.device)
-                cls = self.model(**batch).last_hidden_state[:, 0]
-                out.append(torch.nn.functional.normalize(cls.float(), dim=-1).half())
+                hidden = self.model(**batch).last_hidden_state.float()
+                if self.pooling == "mean":
+                    mask = batch["attention_mask"].unsqueeze(-1).float()
+                    vec = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
+                else:
+                    vec = hidden[:, 0]
+                out.append(torch.nn.functional.normalize(vec, dim=-1).half())
         return torch.cat(out) if out else torch.empty(0, 768, device=self.device, dtype=torch.float16)
 
 
@@ -101,8 +113,8 @@ def search(encoder: SapBERT, names: pd.DataFrame, queries: list[str], top_terms:
 
 
 def run(task: pd.DataFrame, names_by_target: dict[str, pd.DataFrame], encoder: SapBERT,
-        gen_names: pd.DataFrame | None = None, top_terms: int = 20) -> dict[str, pd.DataFrame]:
-    """Run all SapBERT query variants on a task.
+        gen_names: pd.DataFrame | None = None, top_terms: int = 20, method: str = "sapbert") -> dict[str, pd.DataFrame]:
+    """Run all query variants on a task (methods `<method>`, `<method>_abbrev`, `gen_<method>`).
 
     Args:
         task: Linking task table (with `long_form`).
@@ -110,17 +122,18 @@ def run(task: pd.DataFrame, names_by_target: dict[str, pd.DataFrame], encoder: S
         encoder: Loaded SapBERT.
         gen_names: Optional (mention_id, gen_name) table from the LLM generation step.
         top_terms: Ranked terms kept per mention.
+        method: Method name prefix, e.g. "sapbert" or "biolord".
 
     Returns:
         {method: predictions table}.
     """
     task = task.copy()
     task["abbrev_query"] = [lf or s for lf, s in zip(task["long_form"], task["span_text"])]
-    variants = {"sapbert": "span_text", "sapbert_abbrev": "abbrev_query"}
+    variants = {method: "span_text", f"{method}_abbrev": "abbrev_query"}
     if gen_names is not None and not gen_names.empty:
         gen = dict(zip(gen_names["mention_id"], gen_names["gen_name"]))
         task["gen_query"] = [gen.get(m, "") for m in task["mention_id"]]
-        variants["gen_sapbert"] = "gen_query"
+        variants[f"gen_{method}"] = "gen_query"
     rows: dict[str, list] = {m: [] for m in variants}
     for target, g in task.groupby("target"):
         if target not in names_by_target:
