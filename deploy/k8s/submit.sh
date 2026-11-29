@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Render the linking Job for one stage and print it (default) or apply it (--apply).
-# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|llm-detect|encoders|biolord|coder|detectors|detectors2|vaner2> [--apply] [--corpora C1 C2 ...]
+# Usage: deploy/k8s/submit.sh <gen|sapbert|rerank|llm-detect|llm-detect-passages|encoders|biolord|coder|detectors|detectors2|vaner2> [--apply] [--corpora C1 C2 ...]
 #   encoders = GLiNER then KRISSBERT in one job (job-encoder.yaml); biolord / coder = BioLORD-2023 / CODER++ name search (job-encoder.yaml); detectors = HunFlair2 + OpenBioNER
 #   (job-detectors.yaml); detectors2 = GLiNER large, scispaCy, AIONER (job-detectors2.yaml); vaner2 = VANER2 (job-vaner2.yaml); --corpora applies to LLM stages only
 set -euo pipefail
-stage="${1:?stage: gen | sapbert | rerank | llm-detect | encoders | biolord | coder | detectors | detectors2 | vaner2}"
-case "$stage" in gen|sapbert|rerank|llm-detect|encoders|biolord|coder|detectors|detectors2|vaner2) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
+stage="${1:?stage: gen | sapbert | rerank | llm-detect | llm-detect-passages | encoders | biolord | coder | detectors | detectors2 | vaner2}"
+case "$stage" in gen|sapbert|rerank|llm-detect|llm-detect-passages|encoders|biolord|coder|detectors|detectors2|vaner2) ;; *) echo "unknown stage $stage" >&2; exit 1;; esac
 shift
 apply=0; extra=""
 while [[ $# -gt 0 ]]; do

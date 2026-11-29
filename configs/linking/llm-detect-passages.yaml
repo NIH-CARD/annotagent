@@ -1,0 +1,15 @@
+# Qwen3-30B-A3B as a stand-alone detector on passages, not whole papers (linking/llm_detect.py): each paper is cut
+# into the same ~200-word passages GLiNER gets (gliner.chunk_text, at sentence/line breaks), one prompt per passage
+# with the shared detector prompt worded for a passage, mentions matched only inside their passage, spans merged.
+# Whole-paper runs (llm-detect.yaml) failed on long output: greedy loops, then invented strings under sampling.
+# Short answers here, so greedy decoding and no penalty; 2048 output tokens caps any loop.
+stage: llm_detect
+name: qwen3-30b-a3b-passages
+model: Qwen/Qwen3-30B-A3B-Instruct-2507-FP8
+passage_words: 200
+max_model_len: 8192
+max_tokens: 2048
+gpu_memory_utilization: 0.92
+engine:
+  structured_outputs_config: {backend: xgrammar, disable_any_whitespace: true}
+sampling: {temperature: 0.0}

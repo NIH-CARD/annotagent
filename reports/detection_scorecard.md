@@ -191,8 +191,33 @@ prompt, `Qwen/Qwen3-30B-A3B-Instruct-2507-FP8` with vLLM on one A100 (about 25�
   they are dropped. The real damage is that the list ends before the paper is covered, and type labels drift
   (e.g. "cerebellar ataxia" under chemical).
 
-**Next step if pursued:** chunk each paper (sections of a few thousand tokens, each with its own short list), greedy
-decoding, no penalty, then merge. That changes the protocol relative to Claude's one-call-per-paper.
+### 8b. Qwen3-30B-A3B on passages (run 3, `qwen3-30b-a3b-passages`)
+
+Each paper is cut into the same ~200-word passages GLiNER gets (`gliner.chunk_text`, at sentence/line breaks;
+2,706 prompts for the 90 papers). The prompt is the shared one, worded for a passage. Decoding is greedy with no
+penalty, up to 2,048 output tokens. Mentions are matched only inside their own passage, then the spans are merged
+per paper (config `configs/linking/llm-detect-passages.yaml`). The run took about 6 min on one A100, and 97 of the
+2,706 answers (3.6%) hit the limit. Claude still reads whole papers, so this is not the identical protocol.
+
+| Detector | CRAFT macro F1 (P / R) | GP2 macro F1 (P / R) | papers/min |
+|---|---|---|---|
+| Qwen3-30B passages | 0.536 (0.652 / 0.461) | 0.407 (0.346 / 0.569) | 15–16 |
+| Qwen3-30B whole paper, best run | 0.346 | 0.291 | 2–3 |
+| Claude Haiku, whole paper | 0.586 (0.714 / 0.521) | 0.690 (0.746 / 0.656) | 1.3–3.2 |
+| GLiNER-biomed large (per type) | 0.602 | 0.414 | 14–17 |
+| VANER2 | 0.550 | 0.604 (single) | 17–20 |
+
+- **Splitting into passages fixes the failure mode.** F1 rises by 0.19 on CRAFT and 0.12 on GP2, and Qwen becomes
+  as fast as GLiNER.
+- **GP2 recall is close to Claude's** for genes (0.81 vs 0.86) and variants (0.79 vs 0.81).
+- **Precision is the gap on GP2.** Qwen predicts 1,135 chemicals against 369 in the gold, and 248 organisms
+  against 68. A passage often lacks the sentence that defines an abbreviation, so the model guesses:
+  - chemical: "MAF" (minor allele frequency), "AAO" (age at onset), "OR", "p-value", alleles "T" and "C";
+  - organism: ancestries "EUR", "EAS", "SAS", "Greek".
+- **Cheap fixes to try next:**
+  - put the paper's abbreviation table (`rules/abbreviations.py`) in each passage prompt;
+  - drop one-character mentions;
+  - add the population-label and statistics exclusions to the type definitions.
 
 ## Reproduce
 

@@ -281,3 +281,20 @@ def test_llm_detect_parse_grouped_and_cut_off():
     assert not complete
     assert ents == [{"text": "LRRK2", "type": "gene_protein"}, {"text": "GBA1", "type": "gene_protein"},
                     {"text": "Parkinson's disease", "type": "disease"}]
+
+
+def test_llm_detect_passage_spans_stay_inside_their_passage():
+    from annotagent.linking.gliner import chunk_text
+    from annotagent.linking.llm_detect import passage_spans, system_prompt
+
+    text = "GP2 genotypes PD cases. LRRK2 is studied.\nThe GP2 program shares data. PD is common."
+    units = chunk_text(text, max_words=6)
+    assert len(units) > 1
+    # the model names GP2 as a resource only in the passage that mentions the program; PD in every passage
+    answers = [[{"text": "PD", "type": "disease"}] + ([{"text": "GP2", "type": "resource"}] if "program" in u else [])
+               for _, u in units]
+    rows = passage_spans(text, "P1", units, answers, ["disease", "resource"])
+    gp2 = [r for r in rows if r["span_text"] == "GP2"]
+    assert len(gp2) == 1 and text[gp2[0]["char_start"]:gp2[0]["char_end"]] == "GP2" and gp2[0]["char_start"] > 0
+    assert sum(r["span_text"] == "PD" for r in rows) == 2
+    assert "one passage" in system_prompt("gp2_full", passage=True) and "one scientific article" in system_prompt("gp2_full")
