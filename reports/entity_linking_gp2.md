@@ -281,6 +281,33 @@ Caveats specific to `gp2_full`:
 - Source predictions are matched by exact string. A tool that tagged an overlapping string (for example "PD" inside "early-onset PD") gets no credit,
   so the pubtator3 and scilite rows understate the tools on `tool_found`.
 
+## 7. BioLORD-2023 instead of SapBERT (2026-11-29)
+
+BioLORD-2023 (`FremyCompany/BioLORD-2023`; Remy et al., JAMIA 2024) is trained on concept definitions as well as
+names, and is reported to beat SapBERT on concept similarity. We ran it as a drop-in for SapBERT's
+nearest-neighbour search: same ontology names, same queries, top 20, mean pooling, 128 tokens
+(`configs/linking/biolord.yaml`, `deploy/k8s/submit.sh biolord`; one A100, about 20 min for both corpora).
+
+| | CRAFT test acc@1 | CRAFT test r@10 | gp2_full acc@1 | gp2_full r@10 | gp2_full tool_missed acc@1 |
+|---|---|---|---|---|---|
+| SapBERT (span) | **0.804** | — | **0.843** | **0.945** | **0.770** |
+| SapBERT + long form | **0.808** | — | **0.859** | **0.960** | **0.810** |
+| BioLORD (span) | 0.761 | — | 0.781 | 0.886 | 0.636 |
+| BioLORD + long form | 0.755 | — | 0.790 | 0.897 | 0.669 |
+
+All corpus, all strata (r@10): CRAFT SapBERT 0.948 vs BioLORD 0.903.
+
+**Per ontology (with long form), acc@1 for SapBERT vs BioLORD:**
+- **CRAFT test:**
+  - BioLORD ties on NCBITaxon (0.93), SO (0.88) and UBERON (0.82 vs 0.82).
+  - It loses on GO (0.54 vs 0.76), PR (0.79 vs 0.85) and CL (0.75 vs 0.79).
+- **gp2_full:** it loses everywhere, most on MONDO (0.65 vs 0.78) and GO (0.76 vs 0.83).
+
+**Conclusion: SapBERT stays as the candidate generator.** BioLORD's training favours clinical concept similarity
+(related concepts end up close together), which hurts exact name matching for gene, protein, GO and disease
+names. Its licence ("other": IHTSDO and NLM/UMLS terms) would also need clearing for use in the CARD Catalog.
+Predictions: `data/linking/predictions/<corpus>/{biolord,biolord_abbrev,gen_biolord}.tsv`.
+
 ## Runtime
 
 Sources: k8s job status and pod logs for the GPU stages (2026-11-23); `time` output from the
