@@ -21,6 +21,8 @@ Round 2: GLiNER-biomed large and bi-large, scispaCy, AIONER, VANER2, and Claude 
 - **AIONER (PubTator3's own detector), run by us on every paper,** reaches GP2 macro F1 0.49 against 0.41 for
   PubTator3's published annotations, mostly because PubTator3 has full text for only part of GP2.
 - **Not useful here:** scispaCy (GP2 macro F1 at most 0.16) and OpenBioNER (precise but finds little).
+- **Claude Haiku as a linker from memory is poor** (accuracy@1 0.38 on both benchmarks, against SapBERT's 0.80–0.84
+  and 0.91 for the LLM reranker with candidates): it should choose among retrieved candidates, not recall IDs.
 
 ## 1. Summary
 
@@ -126,13 +128,31 @@ trusted until GP2 has human labels.
 Next measurement: the combined output (tools + the chosen detector per type, and the same without the tools) on
 the same test papers.
 
-## 6. Claude Haiku as a linker (in progress)
+## 6. Claude Haiku as a linker
 
-Same mentions and gold IDs as the linking scorecard (CRAFT test 8,296 distinct mentions, GP2 2,629), IDs from
-memory with no candidate lists. **Stopped at 21 of 96 papers** when the Claude subscription's usage cap was reached; it
-resumes from where it stopped once an API key is available (`scripts/claude_link.py`). On the first GP2 paper it
-linked 9 of 21 correctly, answering NONE when unsure but also giving plausible wrong IDs (for example MONDO numbers
-for multiple system atrophy and progressive supranuclear palsy).
+Same mentions and gold IDs as the linking scorecard (`annotagent link-score`): CRAFT test, 35,118 mentions (8,296
+distinct per paper), and GP2, 2,629 mentions. One prompt per paper (`scripts/claude_link.py`): the article, then its
+numbered mentions with their target ontology; Claude gives a CURIE or NONE for each, **from memory, with no candidate
+list**. The other methods are as reported in `reports/entity_linking_gp2.md`.
+
+| Accuracy@1 | CRAFT test | GP2 | GP2, tool-missed mentions | GP2, not in dictionary |
+|---|---|---|---|---|
+| SapBERT (retrieval) | **0.804** | 0.843 | 0.770 | 0.618 |
+| LLM reranker over SapBERT candidates | 0.665 | **0.907** | **0.883** | **0.787** |
+| KRISSBERT | 0.678 | 0.826 | 0.758 | 0.600 |
+| Exact dictionary match | 0.553 | 0.652 | 0.492 | 0 |
+| **Claude Haiku, from memory** | 0.381 | 0.377 | 0.299 | 0.314 |
+| SciLite / PubTator3 (their own IDs) | 0.128 / 0.120 | 0.324 / 0.271 | 0 | 0.136 / 0.159 |
+
+- **Claude answered only about half the mentions** (coverage 0.53 CRAFT, 0.55 GP2); the rest it marked NONE, as
+  asked. Of the IDs it did give, about 70% were right (0.72 CRAFT, 0.68 GP2), so roughly 3 in 10 are plausible
+  but wrong.
+- **Where memory works:** NCBITaxon on GP2 (0.92: humans, mice, a handful of common species) and GO on GP2 (0.72).
+- **Where it fails:** numeric identifiers in large ontologies: Protein Ontology 0.01, HGNC 0.29, MONDO 0.31,
+  ChEBI 0.36. HGNC is the clearest case: SapBERT gets 0.97 and the reranker 0.99.
+- **Conclusion:** Claude is a good *chooser* (the reranker, with candidates in front of it, is the best GP2 linker)
+  and a poor *recaller* of IDs. In the orchestrator it should pick among retrieved candidates, never produce IDs.
+- **Cost:** $0.33 (CRAFT) and $0.31 (GP2) at list price; 23 and 19 minutes of model time.
 
 ## 7. Run notes
 
