@@ -256,3 +256,14 @@ def test_spans_from_strings_word_boundaries():
                                                      {"text": "x", "type": "resource"}], ["gene_protein", "disease"])
     assert [(r["char_start"], r["span_text"]) for r in rows] == [(8, "LRRK2"), (15, "LRRK2"),
                                                                   (41, "Parkinson's disease")]
+
+
+def test_llm_detect_parse_salvages_cut_off_json():
+    from annotagent.linking.llm_detect import parse_entities
+
+    full = '{"entities": [{"text": "GP2", "type": "gene_protein"}]}'
+    assert parse_entities(full) == ([{"text": "GP2", "type": "gene_protein"}], True)
+    cut = '{"entities": [{"text": "LRRK2", "type": "gene_protein"}, {"text": "Parkinson\\u0027s disease", "type": "disease"}, {"text": "PIN'
+    ents, complete = parse_entities(cut)
+    assert not complete
+    assert ents == [{"text": "LRRK2", "type": "gene_protein"}, {"text": "Parkinson's disease", "type": "disease"}]

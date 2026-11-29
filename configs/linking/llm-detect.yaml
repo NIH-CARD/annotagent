@@ -1,0 +1,10 @@
+# An open-weights LLM as a stand-alone detector (linking/llm_detect.py): one prompt per paper, the same prompt,
+# type definitions and string-to-span mapping as Claude Haiku (scripts/claude_detect.py), on CRAFT test + GP2 test.
+# Official FP8 release of the reranker's model (Qwen3-30B-A3B-Instruct-2507): 31 GB instead of 61 GB, so it fits
+# the shared volume, and leaves more A100 memory for long papers (vLLM runs FP8 weights on Ampere as weight-only).
+stage: llm_detect
+name: qwen3-30b-a3b
+model: Qwen/Qwen3-30B-A3B-Instruct-2507-FP8
+max_model_len: 49152
+max_tokens: 12000
+gpu_memory_utilization: 0.92

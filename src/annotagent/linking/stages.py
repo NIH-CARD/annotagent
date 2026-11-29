@@ -133,6 +133,10 @@ def run(config: dict) -> None:
         run_detectors(config)
     elif stage == "krissbert":
         run_krissbert(config)
+    elif stage == "llm_detect":
+        from annotagent.linking.llm_detect import run as run_llm_detect
+
+        run_llm_detect(config)
     else:
         raise ValueError(f"Unknown stage {stage!r}")
 

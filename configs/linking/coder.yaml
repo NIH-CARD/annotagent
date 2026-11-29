@@ -1,0 +1,11 @@
+# CODER++ (Zeng, Yuan & Yu 2022, arXiv 2204.00391; GanjinZero/coder_eng_pp, Apache-2.0) as a drop-in for SapBERT's
+# nearest-neighbour search: UMLS synonym + knowledge-graph contrastive training with hard negatives. Same names,
+# queries and top-20 output as SapBERT, [CLS] pooling, written as coder / coder_abbrev / gen_coder. Does not touch
+# the SapBERT candidate lists.
+stage: sapbert
+method: coder
+model: GanjinZero/coder_eng_pp
+pooling: cls
+max_length: 32
+corpora: [craft, gp2_full]
+batch_size: 1024
