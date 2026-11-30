@@ -197,16 +197,27 @@ Each paper is cut into the same ~200-word passages GLiNER gets (`gliner.chunk_te
 2,706 prompts for the 90 papers). The prompt is the shared one, worded for a passage. Decoding is greedy with no
 penalty, up to 2,048 output tokens. Mentions are matched only inside their own passage, then the spans are merged
 per paper (config `configs/linking/llm-detect-passages.yaml`). The run took about 6 min on one A100, and 97 of the
-2,706 answers (3.6%) hit the limit. Claude still reads whole papers, so this is not the identical protocol.
+2,706 answers (3.6%) hit the limit. Claude Haiku was rerun with exactly the same passages and prompt
+(`scripts/claude_detect.py --passages`: 2,706 calls, none failed, $2.83, 24 min wall time with 16 parallel calls).
 
 | Detector | CRAFT macro F1 (P / R) | GP2 macro F1 (P / R) | papers/min |
 |---|---|---|---|
 | Qwen3-30B passages | 0.536 (0.652 / 0.461) | 0.407 (0.346 / 0.569) | 15–16 |
+| Claude Haiku passages | 0.604 (0.703 / 0.556) | 0.640 (0.580 / 0.758) | 0.3–0.5 (serial model time) |
 | Qwen3-30B whole paper, best run | 0.346 | 0.291 | 2–3 |
 | Claude Haiku, whole paper | 0.586 (0.714 / 0.521) | 0.690 (0.746 / 0.656) | 1.3–3.2 |
 | GLiNER-biomed large (per type) | 0.602 | 0.414 | 14–17 |
 | VANER2 | 0.550 | 0.604 (single) | 17–20 |
 
+- **Same protocol for both models (passages):** Qwen is 0.07 behind Claude Haiku on CRAFT and 0.23 behind on GP2.
+  Most of the GP2 gap is the model, not the protocol.
+- **Passages help Claude on CRAFT and cost it on GP2.**
+  - CRAFT: 0.586 to 0.604.
+  - GP2: 0.690 to 0.640. Recall rises (0.66 to 0.76) but precision falls (0.75 to 0.58).
+  - The GP2 precision drop is concentrated in organism (0.42 to 0.19), chemical (0.80 to 0.56), cell_model and
+    GO, the same types where Qwen goes wrong. Without the whole paper, both models mistake abbreviations and
+    population labels for entities.
+  - Per-paper Claude reads more text per decision; per-passage Claude finds more.
 - **Splitting into passages fixes the failure mode.** F1 rises by 0.19 on CRAFT and 0.12 on GP2, and Qwen becomes
   as fast as GLiNER.
 - **GP2 recall is close to Claude's** for genes (0.81 vs 0.86) and variants (0.79 vs 0.81).
